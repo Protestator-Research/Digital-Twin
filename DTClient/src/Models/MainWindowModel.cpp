@@ -23,6 +23,7 @@
 #include "Markdown/MarkdownParser.h"
 
 #include "MqttConnectionThread.h"
+#include "VariableHistory.h"
 #include "MqttTlsSupport.h"
 #include "entities/DigitalTwin.h"
 
@@ -84,9 +85,15 @@ namespace DigitalTwin::Client {
                                          tr("The certificate of the server is always verified. Please check the TLS settings "
                                             "(server name, port, CA file) and connect again."));
                 });
-                if(DigitalTwinManager == nullptr)
+                if(DigitalTwinManager == nullptr) {
                     DigitalTwinManager = new DigitalTwin::DigitalTwinManager(BackendCommunication, ConnectionThread);
-                else
+                    // Called in the thread of the connection object (GUI): record the values of the opened twins.
+                    DigitalTwinManager->setVariableUpdateHandler([this](const boost::uuids::uuid& twinId, const Model::UpdateResult& result) {
+                        const auto history = Histories.find(twinId);
+                        if(history != Histories.end())
+                            history->second->append(result);
+                    });
+                } else
                     DigitalTwinManager->setClientService(ConnectionThread);
                 // MQTT callbacks arrive on Paho threads; models are changed in the thread of the connection object (GUI).
                 MQTTConnectionThread* connectionThread = ConnectionThread;
@@ -150,8 +157,16 @@ namespace DigitalTwin::Client {
         auto possibleDigitalTwin = item->getDigitalTwin();
         if(possibleDigitalTwin != nullptr){
             try {
+                // The history exists before the twin is opened, so no value is missed; a twin that is opened again keeps it.
+                auto history = Histories.find(possibleDigitalTwin->getId());
+                if(history == Histories.end())
+                    history = Histories.emplace(possibleDigitalTwin->getId(), new VariableHistory(VariableHistory::DefaultMaxSamples, this)).first;
                 auto model = DigitalTwinManager->addDigitalTwinAndCreateModel(possibleDigitalTwin);
-                MainWindow->addTabWidget(new DigitalTwinTabWidget(model,MainWindow),QString::fromStdString(possibleDigitalTwin->getName()));
+                const QString title = QString::fromStdString(possibleDigitalTwin->getName());
+                auto tab = TwinTabs.find(possibleDigitalTwin->getId());
+                if(tab == TwinTabs.end())
+                    tab = TwinTabs.emplace(possibleDigitalTwin->getId(), new DigitalTwinTabWidget(model, history->second, MainWindow)).first;
+                MainWindow->showTabWidget(tab->second, title);
             } catch (const std::exception& ex) {
                 QMessageBox::critical(MainWindow, tr("Opening the digital twin failed"),
                                       QString::fromStdString(BACKEND_COMMUNICATION::CommunicationService::describeBackendError(ex)));

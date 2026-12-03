@@ -105,6 +105,12 @@ namespace DigitalTwin::Client {
         ui->CentralTabWidget->addTab(tabWidget,title);
     }
 
+    void DigitalTwinMainWindow::showTabWidget(QWidget *tabWidget, QString title) {
+        if(ui->CentralTabWidget->indexOf(tabWidget) < 0)
+            ui->CentralTabWidget->addTab(tabWidget, title);
+        ui->CentralTabWidget->setCurrentWidget(tabWidget);
+    }
+
     void DigitalTwinMainWindow::onTabClosed(int index) {
         //TODO Delete Digital Twin Model and close Connections
         ui->CentralTabWidget->removeTab(index);

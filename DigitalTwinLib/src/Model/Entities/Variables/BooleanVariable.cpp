@@ -59,7 +59,7 @@ namespace DigitalTwin::Model
 
 	std::string BooleanVariable::getType()
 	{
-		return "BooelanVariable";
+		return "BooleanVariable";
 	}
 
 	void BooleanVariable::updateLinkedVariables()

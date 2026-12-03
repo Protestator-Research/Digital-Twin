@@ -5,6 +5,7 @@
 #ifndef DIGITALTWIN_DIGITALTWINMANAGER_H
 #define DIGITALTWIN_DIGITALTWINMANAGER_H
 
+#include <functional>
 #include <map>
 #include <mutex>
 #include <string>
@@ -16,6 +17,7 @@
 
 #include "cpp_digital_twin_lib_global.h"
 #include <Services/IMqttClientService.h>
+#include "Model/State/StateTypes.h"
 
 namespace BACKEND_COMMUNICATION {
     class CommunicationService;
@@ -50,6 +52,11 @@ namespace DigitalTwin {
 
         void downloadDigitalTwin(boost::uuids::uuid projectId, boost::uuids::uuid digitalTwinId);
 
+        /**
+         * Opens a digital twin: creates its model, subscribes to the topics of its variables and announces the
+         * twin to the server (connectToTwin). A twin that is already open is not created again, the existing model
+         * is returned (nothing is sent: the server would reload the twin and publish the initial values again).
+         */
         DigitalTwin::Model::DigitalTwinModel* addDigitalTwinAndCreateModel(std::shared_ptr<SysMLv2::REST::DigitalTwin> digitalTwin);
 
         std::vector<std::shared_ptr<KerML::Entities::Element>> downloadDigitalTwinModel(boost::uuids::uuid projectId, boost::uuids::uuid commitId);
@@ -60,6 +67,14 @@ namespace DigitalTwin {
          * runs directly on the calling thread. Set it before the first twin is opened.
          */
         void setCallbackDispatcher(std::function<void(std::function<void()>)> dispatcher);
+
+        /**
+         * Called for every value the server publishes for a variable of an opened twin, after the model of the
+         * twin has been updated. Runs on the owning thread (see setCallbackDispatcher). Only updates that changed
+         * at least one variable are reported. Must be set before the first twin is opened (it is read without
+         * synchronisation on the owning thread).
+         */
+        void setVariableUpdateHandler(std::function<void(const boost::uuids::uuid& twinId, const Model::UpdateResult& result)> handler);
 
         /**
          * Replaces the MQTT client, e.g. after a new connection was built with corrected credentials. The opened
@@ -77,7 +92,13 @@ namespace DigitalTwin {
 
     private:
         void runOnOwningThread(std::function<void()> work);
+        /** The subscriptions for the variable topics of a model; nothing is subscribed. */
+        std::vector<std::pair<std::string, std::function<void(std::string, std::string)>>>
+        collectVariableSubscriptions(const boost::uuids::uuid& twinId, Model::DigitalTwinModel* model);
+        std::function<void(const boost::uuids::uuid&, const Model::UpdateResult&)> VariableUpdateHandler;
         std::function<void(std::function<void()>)> CallbackDispatcher;
+        // Protects CallbackDispatcher: it is replaced on the GUI thread while threads of an old connection may use it.
+        std::mutex CallbackDispatcherMutex;
 
         void generateMQTTInterface(Model::DigitalTwinModel* digitalTwin);
         void generateMQTTInterface(const std::string& baseName, const std::pair<std::string, std::shared_ptr<DigitalTwin::Communication::ValueEntity>>& element);
@@ -89,6 +110,10 @@ namespace DigitalTwin {
         std::map<boost::uuids::uuid, Model::DigitalTwinModel*> DigitalTwinModelMap;
         // Serialized connectToTwin request per opened twin (see announceOpenTwins), also protected by DigitalTwinModelMapMutex.
         std::map<boost::uuids::uuid, std::string> TwinAnnouncements;
+
+        // Subscriptions made by the client (see subscribeToVariables), moved to a new client by setClientService.
+        // Protected by DigitalTwinModelMapMutex.
+        std::vector<std::pair<std::string, std::function<void(std::string, std::string)>>> VariableSubscriptions;
 
         bool IsClient = true;
     };

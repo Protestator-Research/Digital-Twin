@@ -26,7 +26,7 @@
      <item>
       <widget class="QPushButton" name="ToggleViewButton">
        <property name="text">
-        <string>Toggle to Diagramm</string>
+        <string>Toggle to Diagram</string>
        </property>
       </widget>
      </item>

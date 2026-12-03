@@ -128,14 +128,14 @@ namespace DigitalTwin::Model {
 		auto variableToBeEdited = getVariableWithAddress(variablePath);
 		if (isReturnPath && variableToBeEdited != nullptr && variableToBeEdited->getFunctionInvovation() == nullptr)
 			variableToBeEdited = nullptr;
-		if (variableToBeEdited!=nullptr)
+		if (variableToBeEdited != nullptr)
 		{
 			auto& tracking = stateTracking();
 			const StateTracking::Scope recording(tracking);
 			//std::cout << "Variable found?" << std::endl;
 			//std::cout << "Varialbe To Be Edited: " << variableToBeEdited->getName() <<std::endl;
-			const std::string &type = variableToBeEdited->getType();
-			if (type== "BooelanVariable")
+			const std::string& type = variableToBeEdited->getType();
+			if (type == "BooleanVariable")
 			{
 				auto json_value = DigitalTwin::Communication::BooleanValueEntity(payload);
 				result.timePoint = json_value.getTimepoint();
@@ -347,9 +347,9 @@ namespace DigitalTwin::Model {
 		auto namespaceRepresentation = std::dynamic_pointer_cast<KerML::Entities::Namespace>(element);
 		auto package = std::dynamic_pointer_cast<KerML::Entities::Package>(element);
 		auto partDefintion = std::dynamic_pointer_cast<SysMLv2::Entities::PartDefinition>(element);
-		
-		
-		if ((namespaceRepresentation)&&(namespaceRepresentation->getType()=="Namespace"))
+
+
+		if ((namespaceRepresentation) && (namespaceRepresentation->getType() == "Namespace"))
 		{
 			for (const auto& elem : namespaceRepresentation->ownedMember())
 			{
@@ -358,7 +358,7 @@ namespace DigitalTwin::Model {
 			return;
 		}
 
-		if ((package)&&(!partDefintion))
+		if ((package) && (!partDefintion))
 		{
 			auto newParent = new Package(package->declaredName().value());
 			storePackageInModel(parent, newParent);
@@ -424,10 +424,10 @@ namespace DigitalTwin::Model {
 					{
 						type = getElementTypeOfMetaDataUsage(metadataUsage);
 					}
-					const auto operatorExpression = std::dynamic_pointer_cast<KerML::Entities::OperatorExpression > (elem);
+					const auto operatorExpression = std::dynamic_pointer_cast<KerML::Entities::OperatorExpression> (elem);
 					if (operatorExpression)
 					{
-						
+
 					}
 					const auto invocationExpression = std::dynamic_pointer_cast<KerML::Entities::InvocationExpression>(elem);
 					if ((invocationExpression) && (!operatorExpression))
@@ -437,7 +437,7 @@ namespace DigitalTwin::Model {
 							const auto definition = dynamic_cast<Function*>(getElementFromQualifiedName(qualifiedName));
 							if (!definition)
 								std::cerr << "Function " << qualifiedName << " invoked by variable " << variable->getName()
-									<< " is not (yet) part of the model, the variable gets no function topic." << std::endl;
+								<< " is not (yet) part of the model, the variable gets no function topic." << std::endl;
 							const auto invokedFunction = definition ? definition->invocate() : nullptr;
 							if (invokedFunction) {
 								for (const auto& arg : invocationExpression->argument())
@@ -594,30 +594,33 @@ namespace DigitalTwin::Model {
 
 		try
 		{
-			element=getFunctionWithAddress(address);
-		}catch (...)
+			element = getFunctionWithAddress(address);
+		}
+		catch (...)
 		{
-			element=nullptr;
+			element = nullptr;
 		}
 
 		if (!element)
 		{
 			try
 			{
-				element=getPackageWithAddress(address);
-			}catch (...)
+				element = getPackageWithAddress(address);
+			}
+			catch (...)
 			{
-				element=nullptr;
+				element = nullptr;
 			}
 		}
 		if (!element)
 		{
 			try
 			{
-				element=getVariableWithAddress(address);
-			}catch (...)
+				element = getVariableWithAddress(address);
+			}
+			catch (...)
 			{
-				element=nullptr;
+				element = nullptr;
 			}
 		}
 		if (!element)
@@ -625,9 +628,10 @@ namespace DigitalTwin::Model {
 			try
 			{
 				element = getComponentOrPackageWithAddress(address);
-			}catch (...)
+			}
+			catch (...)
 			{
-				element=nullptr;
+				element = nullptr;
 			}
 		}
 
@@ -681,6 +685,27 @@ namespace DigitalTwin::Model {
 		return SupportedTypes::NA;
 	}
 
+	DigitalTwin::Model::SupportedTypes DigitalTwinModel::getTypeOfInternalType(std::string value)
+	{
+		if (value == "RealVariable")
+			return SupportedTypes::REAL;
+		if (value == "BooleanVariable")
+			return SupportedTypes::BOOLEAN;
+		if (value == "StringVariable")
+			return SupportedTypes::STRING;
+		if (value == "IntegerVariable")
+			return SupportedTypes::INTEGER;
+		if (value == "ComplexVariable")
+			return SupportedTypes::COMPLEX;
+		if (value == "RationalVariable")
+			return SupportedTypes::RATIONAL;
+		//if (value == "ScalarValues::Natural")
+			//return SupportedTypes::NATURAL;
+		if (value == "PositiveVariable")
+			return SupportedTypes::POSITIVE;
+		return SupportedTypes::NA;
+	}
+
 	std::vector<IDigitalTwinElement*> DigitalTwinModel::getAllComponents() const {
 		std::vector<IDigitalTwinElement*> returnValue = std::vector<IDigitalTwinElement*>();
 
@@ -722,27 +747,27 @@ namespace DigitalTwin::Model {
 		// twin -> client) and <variable topic>/return (result, client -> twin); the plain variable topic is dropped.
 		// If the function entity cannot be created, only the plain variable topic is published.
 		const auto appendVariable = [this, &elements](const std::string& variableTopic, IVariable* variable)
-		{
-			const auto function = variable ? variable->getFunctionInvovation() : nullptr;
-			if (function)
 			{
-				const auto functionTopic = variableTopic + "/" + function->getName();
-				try
+				const auto function = variable ? variable->getFunctionInvovation() : nullptr;
+				if (function)
 				{
-					if (const auto entity = createFunctionValueEntity(function))
+					const auto functionTopic = variableTopic + "/" + function->getName();
+					try
 					{
-						elements.push_back(std::make_pair(functionTopic, entity));
-						elements.push_back(std::make_pair(variableTopic + "/" + RETURN_TOPIC, createValueEntity(variable)));
-						return;
+						if (const auto entity = createFunctionValueEntity(function))
+						{
+							elements.push_back(std::make_pair(functionTopic, entity));
+							elements.push_back(std::make_pair(variableTopic + "/" + RETURN_TOPIC, createValueEntity(variable)));
+							return;
+						}
+					}
+					catch (const std::invalid_argument& e)
+					{
+						std::cerr << "Function topic " << functionTopic << " is skipped: " << e.what() << std::endl;
 					}
 				}
-				catch (const std::invalid_argument& e)
-				{
-					std::cerr << "Function topic " << functionTopic << " is skipped: " << e.what() << std::endl;
-				}
-			}
-			elements.push_back(std::make_pair(variableTopic, createValueEntity(variable)));
-		};
+				elements.push_back(std::make_pair(variableTopic, createValueEntity(variable)));
+			};
 
 		for (const auto& element : PackageMap) {
 			const auto package = dynamic_cast<Package*>(element.second);
@@ -769,11 +794,11 @@ namespace DigitalTwin::Model {
 
 	void DigitalTwinModel::registerFunction(DigitalTwin::Communication::FunctionRegistrationRequest* functionRegistrationRequest)
 	{
-		std::string functionName = functionRegistrationRequest->getQualifiedName();
-		if (functionName.empty())
+		std::string functionQualifiedName = functionRegistrationRequest->getQualifiedName();
+		if (functionQualifiedName.empty())
 			return;
-		std::cout<<"Registering Function: "<<functionName<<std::endl;
-		std::string functionPartsInDTCode = CPSBASELIB::STD_EXTENTION::StringExtention::replaceAll(functionName, "::", "/");
+		std::cout << "Registering Function: " << functionQualifiedName << std::endl;
+		std::string functionPartsInDTCode = CPSBASELIB::STD_EXTENTION::StringExtention::replaceAll(functionQualifiedName, "::", "/");
 
 		const auto parts = CPSBASELIB::STD_EXTENTION::StringExtention::splitString(functionPartsInDTCode, '/');
 		if (parts.empty())
@@ -789,7 +814,64 @@ namespace DigitalTwin::Model {
 
 		const auto element = getComponentOrPackageWithAddress(componentPath);
 		if (element)
-			std::cout<<"Registration Element: "<<element->getName()<<std::endl;
+		{
+			std::cout << "Element Found: " << element->getName() << std::endl;
+			std::string functionName = parts.back();
+
+			auto function = new Function(functionName);
+
+			for (const auto& parameter : functionRegistrationRequest->getLinkedVariablesWithQualifiedName())
+			{
+				std::string argumentPath = CPSBASELIB::STD_EXTENTION::StringExtention::replaceAll(parameter.second, "::", "/");
+				auto linkedArgument = getVariableWithAddress(argumentPath);
+
+				IVariable* argument = nullptr;
+
+				switch (getTypeOfInternalType(linkedArgument->getType()))
+				{
+				case BOOLEAN:
+					argument = new BooleanVariable(parameter.first);
+					break;
+				case STRING:
+					argument = new StringVariable(parameter.first);
+					break;
+				case COMPLEX:
+					argument = new ComplexVariable(parameter.first);
+					break;
+				case REAL:
+					argument = new RealVariable(parameter.first);
+					break;
+				case RATIONAL:
+					argument = new RationalVariable(parameter.first);
+					break;
+				case INTEGER:
+					argument = new IntegerVariable(parameter.first);
+					break;
+				case NATURAL:
+					argument = new IntegerVariable(parameter.first);
+					break;
+				case POSITIVE:
+					argument = new PositiveVariable(parameter.first);
+					break;
+				case NA:
+				default:
+					break;
+				}
+
+				linkedArgument->addLinkToVariable(argument);
+
+				function->appendParameter(argument);
+			}
+
+			const auto& returnVariablePath = functionRegistrationRequest->getLinkedReturnQualifiedName();
+			std::string returnValriablePathFinal = CPSBASELIB::STD_EXTENTION::StringExtention::replaceAll(returnVariablePath, "::", "/");
+			auto linkedArgument = getVariableWithAddress(returnValriablePathFinal);
+
+
+			element->appendFunction(function);
+
+
+		}
 
 	}
 
@@ -844,12 +926,12 @@ namespace DigitalTwin::Model {
 	{
 		auto parts = CPSBASELIB::STD_EXTENTION::StringExtention::splitString(address, '/');
 		std::string componentAddress = "";
-		for (size_t i = 0; i<parts.size()-1; i++)
+		for (size_t i = 0; i < parts.size() - 1; i++)
 		{
 			componentAddress += parts[i];
-			if (i < parts.size()-2)
+			if (i < parts.size() - 2)
 			{
-				componentAddress+="/";
+				componentAddress += "/";
 			}
 		}
 		const auto element = getComponentOrPackageWithAddress(componentAddress);

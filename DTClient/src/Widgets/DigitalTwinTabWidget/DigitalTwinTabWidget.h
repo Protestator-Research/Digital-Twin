@@ -5,8 +5,13 @@
 #ifndef DIGITALTWIN_DIGITALTWINTABWIDGET_H
 #define DIGITALTWIN_DIGITALTWINTABWIDGET_H
 
+#include <map>
+#include <string>
+#include <utility>
+
 #include <QWidget>
-#include <vector>
+
+#include <Model/State/StateTypes.h>
 
 namespace DigitalTwin::Client {
     namespace Ui {
@@ -14,6 +19,7 @@ namespace DigitalTwin::Client {
     }
     class VariableViewModel;
     class TabContentWidget;
+    class VariableHistory;
 }
 
 namespace DigitalTwin::Model{
@@ -26,7 +32,10 @@ namespace DigitalTwin::Client {
     Q_OBJECT
 
     public:
-        DigitalTwinTabWidget(Model::DigitalTwinModel* model, QWidget *parent = nullptr);
+        /**
+         * @param history The recorded values of the twin, must outlive this widget.
+         */
+        DigitalTwinTabWidget(Model::DigitalTwinModel* model, VariableHistory* history, QWidget *parent = nullptr);
 
         virtual ~DigitalTwinTabWidget() override;
 
@@ -37,8 +46,12 @@ namespace DigitalTwin::Client {
 
         Ui::DigitalTwinTabWidget *ui;
         Model::DigitalTwinModel* Model;
+        VariableHistory* History;
         VariableViewModel* VariableModel;
-        std::vector<TabContentWidget*> TabContents;
+        // Value type and kind of every variable of the twin, by path relative to the twin; built once from the model tree.
+        std::map<std::string, std::pair<DigitalTwin::Model::ValueType, DigitalTwin::Model::ElementKind>> VariableTypes;
+        // One content widget per variable path, children of the stacked widget.
+        std::map<std::string, TabContentWidget*> TabContents;
 
     private slots:
         void onVariableClicked(const QModelIndex & index);

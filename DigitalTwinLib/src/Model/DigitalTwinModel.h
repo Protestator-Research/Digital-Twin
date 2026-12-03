@@ -154,6 +154,7 @@ namespace DigitalTwin::Model {
 		ElementType getElementTypeOfMetaDataUsage(std::shared_ptr<SysMLv2::Entities::MetadataUsage> metaDataUsage);
 		DigitalTwin::Model::SupportedTypes getTypeOfSysMLType(std::shared_ptr<KerML::Entities::DataType>& type);
 		DigitalTwin::Model::SupportedTypes getTypeOfSysMLType(std::string value);
+		DigitalTwin::Model::SupportedTypes getTypeOfInternalType(std::string value);
 
 
 		std::shared_ptr<SysMLv2::REST::DigitalTwin> DigitalTwin;
