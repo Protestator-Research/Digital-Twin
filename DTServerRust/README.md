@@ -360,6 +360,12 @@ Rules and limits:
   `register_function` (malformed or nameless requests are ignored), and forwards client updates of the variables
   (valid single values on `<TwinName>/<element>`) with their arrival time to `update_variable`. The two forwarding
   tasks of a twin live until the twin is loaded again or the service stops;
+- `register_function` returns the delta, the elements the registration newly created (path relative to the twin
+  name and initial value JSON, only additions). After a successful registration the server publishes them with the
+  same checks as the initial interface (invalid path or value: skipped, counted in `elements_skipped`) and adds the
+  paths that are no function payload to the set of variables that client writes are forwarded to, without a reload.
+  A failed registration publishes nothing. The set belongs to the load: a reload replaces it. Removing topics is not
+  supported;
 - errors of the backend are logged and counted, never fatal; malformed `connectToTwin` payloads are ignored;
 - a download refused as unauthorized (HTTP 401 / not logged in) logs in again and is retried once;
 - a twin name that is empty, contains `+`, `#`, `/` or NUL, or starts with `$`, is rejected before anything is
@@ -375,7 +381,9 @@ that would make a binary without `ffi`, or a Structura that starts later than th
 
 The facade returns, per variable, the path and its initial value as JSON (`DigitalTwinModel::getElementValueEntities`,
 `ValueEntity::getJson()`), so the initial value has the type of the variable (ScalarQuantities are Real, unknown types
-are provisionally Integer 0). Functions are not part of it: their MQTT interface exists only after initialization.
+are provisionally Integer 0). A variable with a function invocation (from the SysML model or from a
+registration) is listed as `<variable>/<function>` and `<variable>/return` instead. The delta of a registration
+(`facade_register_function`) has the same element shape.
 The server classifies the type from the payload. The facade keeps its global state in a leaked
 singleton, so a blocking call that is still running when the process exits never races with static destruction.
 
@@ -384,7 +392,8 @@ The facade (`ffi/dt_facade.cpp`) does the equivalent of `DigitalTwinManager::dow
 project, builds `DigitalTwinModel` with a manager that has a no-op `IMqttClientService`, keeps the model per twin id
 (mutex protected, one mutex per model), and returns the name and the elements (path and initial value JSON). Every
 call catches all C++ exceptions and returns an error code and message. An empty qualified name in `register_function`
-is rejected (`DigitalTwinModel::registerFunction` would index `parts.size() - 1`).
+is rejected (`DigitalTwinModel::registerFunction` would index `parts.size() - 1`). `register_function` returns what
+`DigitalTwinModel::registerFunction` reports as created (no elements on an error).
 
 A single element whose initial value cannot be serialized does not fail the load: the facade passes it on with an
 empty initial value, which the server rejects, counts in `elements_skipped` and logs at debug level. Non-finite Real

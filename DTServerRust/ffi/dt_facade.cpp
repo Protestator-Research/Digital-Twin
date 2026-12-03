@@ -182,6 +182,22 @@ namespace dtrs {
             return CallResult{code, rust::String::lossy(message)};
         }
 
+        // One element of the model for the Rust side. One element that cannot be serialized must not fail the whole
+        // call: it is passed on with an empty initial value, which the Rust side rejects (classify), logs and counts
+        // as skipped.
+        TwinElement toTwinElement(const std::string& path, const DigitalTwin::Communication::ValueEntity& value) {
+            TwinElement element;
+            element.path = rust::String::lossy(path);
+            try {
+                element.initial_json = rust::String::lossy(value.getJson());
+            } catch (const std::exception&) {
+                element.initial_json = rust::String();
+            } catch (...) {
+                element.initial_json = rust::String();
+            }
+            return element;
+        }
+
         // Runs `body` (which returns a CallResult) and turns every exception into an error result.
         template <typename F>
         CallResult guarded(F&& body) noexcept {
@@ -547,18 +563,7 @@ namespace dtrs {
             for (const auto& [path, value] : elements) {
                 if (!value)
                     continue;
-                TwinElement element;
-                element.path = rust::String::lossy(path);
-                // One element that cannot be serialized must not fail the whole twin: it is passed on with an
-                // empty initial value, which the Rust side rejects (classify), logs and counts as skipped.
-                try {
-                    element.initial_json = rust::String::lossy(value->getJson());
-                } catch (const std::exception&) {
-                    element.initial_json = rust::String();
-                } catch (...) {
-                    element.initial_json = rust::String();
-                }
-                out.elements.push_back(std::move(element));
+                out.elements.push_back(toTwinElement(path, *value));
             }
 
             // The state of the model after the restore is the first checkpoint of this load. (The entry is not
@@ -614,8 +619,15 @@ namespace dtrs {
         return out;
     }
 
-    CallResult facade_register_function(rust::Str twin_id, rust::Str request_json) noexcept {
-        return guarded([&]() -> CallResult {
+    FunctionRegistration facade_register_function(rust::Str twin_id, rust::Str request_json) noexcept {
+        FunctionRegistration out{CODE_UNKNOWN_ERROR, rust::String(), rust::Vec<TwinElement>()};
+        auto fail = [&out](int32_t code, const std::string& message) {
+            out.code = code;
+            out.message = rust::String::lossy(message);
+            out.elements.clear();
+            return std::move(out);
+        };
+        try {
             const auto twinId = parseUuid(twin_id);
             std::shared_ptr<ModelEntry> entry;
             {
@@ -625,7 +637,7 @@ namespace dtrs {
                     entry = it->second;
             }
             if (!entry)
-                return result(CODE_NOT_FOUND, "no model loaded for this digital twin");
+                return fail(CODE_NOT_FOUND, "no model loaded for this digital twin");
 
             DigitalTwin::Communication::FunctionRegistrationRequest request{std::string(request_json)};
 
@@ -635,12 +647,27 @@ namespace dtrs {
             const auto parts = CPSBASELIB::STD_EXTENTION::StringExtention::splitString(
                 CPSBASELIB::STD_EXTENTION::StringExtention::replaceAll(qualifiedName, "::", "/"), '/');
             if (parts.empty())
-                return result(CODE_INVALID_ARGUMENT, "the qualified name of the function is empty");
+                return fail(CODE_INVALID_ARGUMENT, "the qualified name of the function is empty");
 
             std::lock_guard lock(entry->ModelMutex);
-            entry->Model->registerFunction(&request);
-            return result(CODE_OK, "");
-        });
+            // Like facade_update_variable: a model that a reload is replacing must not report a delta, the new
+            // model would not have the function.
+            if (entry->Retired)
+                return fail(CODE_NOT_FOUND, "the model of this digital twin was replaced or released");
+            // The delta: the elements this registration created (paths relative to the twin name).
+            const auto delta = entry->Model->registerFunction(&request);
+            for (const auto& [path, value] : delta) {
+                if (!value)
+                    continue;
+                out.elements.push_back(toTwinElement(path, *value));
+            }
+            out.code = CODE_OK;
+            return std::move(out);
+        } catch (const std::exception& e) {
+            return fail(codeFor(e), describe(e));
+        } catch (...) {
+            return fail(CODE_UNKNOWN_ERROR, "unknown C++ exception");
+        }
     }
 
     CallResult facade_release_twin(rust::Str twin_id) noexcept {

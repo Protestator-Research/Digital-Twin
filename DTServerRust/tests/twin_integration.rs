@@ -2,7 +2,7 @@
 
 mod common;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc as std_mpsc;
 use std::sync::{Arc, Mutex};
@@ -53,6 +53,8 @@ struct FakeBackend {
     unauthorized_always: Mutex<HashSet<Uuid>>,
     /// While set, `load_twin` blocks until a unit is sent.
     gate: Mutex<Option<std_mpsc::Receiver<()>>>,
+    /// What the next `register_function` calls return, in order; once empty they return an empty delta.
+    registrations: Mutex<VecDeque<Result<Vec<TwinElement>, BackendError>>>,
     /// The next `update_variable` call takes this long (once).
     first_update_delay: Mutex<Option<Duration>>,
     /// Every load takes this long.
@@ -90,6 +92,11 @@ impl FakeBackend {
                     .collect(),
             },
         );
+    }
+
+    /// The next registration returns this result.
+    fn queue_registration(&self, result: Result<Vec<TwinElement>, BackendError>) {
+        self.registrations.lock().unwrap().push_back(result);
     }
 
     fn loads(&self) -> Vec<(Uuid, Uuid)> {
@@ -149,13 +156,21 @@ impl TwinBackend for FakeBackend {
         result
     }
 
-    fn register_function(&self, twin_id: Uuid, request_json: &str) -> Result<(), BackendError> {
+    fn register_function(
+        &self,
+        twin_id: Uuid,
+        request_json: &str,
+    ) -> Result<Vec<TwinElement>, BackendError> {
         self.state
             .lock()
             .unwrap()
             .registered
             .push((twin_id, request_json.to_owned()));
-        Ok(())
+        self.registrations
+            .lock()
+            .unwrap()
+            .pop_front()
+            .unwrap_or_else(|| Ok(Vec::new()))
     }
 
     fn release_twin(&self, twin_id: Uuid) -> Result<(), BackendError> {
@@ -911,6 +926,177 @@ async fn typed_initial_values_are_published_as_given_and_invalid_ones_skipped() 
     assert_eq!(
         f.service.stats().elements_skipped.load(Ordering::Relaxed),
         1
+    );
+    f.broker.shutdown().await;
+    f.service.shutdown().await;
+}
+
+fn element(path: &str, json: &str) -> TwinElement {
+    TwinElement {
+        path: path.to_owned(),
+        initial_json: json.to_owned(),
+    }
+}
+
+const FUNCTION_PAYLOAD: &str =
+    r#"{"time_point":"2026-11-19T10:00:00Z","parameters":[{"name":"p","value":1.0}]}"#;
+
+fn registration_request() -> String {
+    FunctionRegistrationRequest {
+        linked_variable_return: "Pump::out".into(),
+        linked_variables: vec![("a".into(), "Pump::a".into())],
+        qualified_name: "Pump::add".into(),
+    }
+    .to_json()
+}
+
+/// Loads twin 1 (`Pump`, one element) and waits until the watcher has seen the whole initial interface.
+async fn loaded_pump(backend: &Arc<FakeBackend>) -> (Fixture, Client, Client) {
+    let f = fixture(backend.clone(), TwinOptions::default()).await;
+    let mut watcher = Client::connect(f.broker.port(), "watcher").await;
+    subscribe(&mut watcher, "Pump/#").await;
+    let requester = Client::connect(f.broker.port(), "requester").await;
+    publish(&requester, "connectToTwin", connect_request(twin_id(1))).await;
+    loop {
+        let (topic, _) = watcher.next_publish().await;
+        if topic == "Pump/registerFunction" {
+            break;
+        }
+    }
+    (f, watcher, requester)
+}
+
+/// The topics the watcher sees until `count` publications that are not registration requests have arrived.
+async fn next_elements(watcher: &mut Client, count: usize) -> Vec<(String, String)> {
+    let mut seen = Vec::new();
+    while seen.len() < count {
+        let (topic, payload) = watcher.next_publish().await;
+        if topic == "Pump/registerFunction" {
+            continue;
+        }
+        seen.push((topic, String::from_utf8(payload.to_vec()).unwrap()));
+    }
+    seen.sort();
+    seen
+}
+
+#[tokio::test]
+async fn a_registration_publishes_the_elements_it_created() {
+    let backend = FakeBackend::with_twin(twin_id(1), "Pump", &["Motor/speed"]);
+    let value = IntegerValue::new(3, chrono::Utc::now()).to_json();
+    backend.queue_registration(Ok(vec![
+        element("Motor/out", &value),
+        element("Motor/add", FUNCTION_PAYLOAD),
+    ]));
+    let (f, mut watcher, requester) = loaded_pump(&backend).await;
+
+    publish(&requester, "Pump/registerFunction", registration_request()).await;
+    let seen = next_elements(&mut watcher, 2).await;
+    assert_eq!(
+        seen,
+        [
+            ("Pump/Motor/add".to_owned(), FUNCTION_PAYLOAD.to_owned()),
+            ("Pump/Motor/out".to_owned(), value),
+        ]
+    );
+    assert_eq!(backend.registered().len(), 1);
+    assert_eq!(
+        f.service.stats().elements_skipped.load(Ordering::Relaxed),
+        0
+    );
+    f.broker.shutdown().await;
+    f.service.shutdown().await;
+}
+
+#[tokio::test]
+async fn writes_to_new_variables_are_forwarded_but_not_to_function_topics() {
+    let backend = FakeBackend::with_twin(twin_id(1), "Pump", &["Motor/speed"]);
+    let value = IntegerValue::new(3, chrono::Utc::now()).to_json();
+    backend.queue_registration(Ok(vec![
+        element("Motor/out", &value),
+        element("Motor/add", FUNCTION_PAYLOAD),
+    ]));
+    let (f, mut watcher, requester) = loaded_pump(&backend).await;
+
+    // before the registration the new path is unknown
+    let early = IntegerValue::new(1, chrono::Utc::now()).to_json();
+    publish(&requester, "Pump/Motor/out", early).await;
+    publish(&requester, "Pump/Motor/speed", value.clone()).await;
+    wait_until("the known variable is forwarded", || {
+        !backend.updates().is_empty()
+    })
+    .await;
+    assert_eq!(backend.updates().len(), 1);
+    // the watcher sees the two writes of the requester as well; they are not the elements of the registration
+    next_elements(&mut watcher, 2).await;
+
+    publish(&requester, "Pump/registerFunction", registration_request()).await;
+    next_elements(&mut watcher, 2).await;
+
+    // a plain value payload on the function topic must not reach the backend either (same connection, so the
+    // order is kept: when the update below arrived, the one before has been handled)
+    let update = IntegerValue::new(9, chrono::Utc::now()).to_json();
+    publish(&requester, "Pump/Motor/add", update.clone()).await;
+    publish(&requester, "Pump/Motor/out", update.clone()).await;
+    wait_until("the new variable is forwarded", || {
+        backend.updates().len() == 2
+    })
+    .await;
+    let updates = backend.updates();
+    assert_eq!(
+        (updates[1].0, updates[1].1.as_str(), updates[1].2.as_str()),
+        (twin_id(1), "Motor/out", update.as_str())
+    );
+    assert!(updates.iter().all(|u| u.1 != "Motor/add"), "{updates:?}");
+    f.broker.shutdown().await;
+    f.service.shutdown().await;
+}
+
+#[tokio::test]
+async fn invalid_elements_of_a_registration_are_skipped_and_counted() {
+    let backend = FakeBackend::with_twin(twin_id(1), "Pump", &["Motor/speed"]);
+    let value = IntegerValue::new(3, chrono::Utc::now()).to_json();
+    backend.queue_registration(Ok(vec![
+        element("Motor/out", &value),
+        element("bad/+", &value),
+        element("Motor/broken", "{value=0, timepoint=\"\"}"),
+        element("Motor/add", FUNCTION_PAYLOAD),
+    ]));
+    let (f, mut watcher, requester) = loaded_pump(&backend).await;
+
+    publish(&requester, "Pump/registerFunction", registration_request()).await;
+    let seen = next_elements(&mut watcher, 2).await;
+    let topics: Vec<&str> = seen.iter().map(|(topic, _)| topic.as_str()).collect();
+    assert_eq!(topics, ["Pump/Motor/add", "Pump/Motor/out"]);
+    wait_until("the skipped elements are counted", || {
+        f.service.stats().elements_skipped.load(Ordering::Relaxed) == 2
+    })
+    .await;
+    f.broker.shutdown().await;
+    f.service.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_failed_registration_publishes_nothing() {
+    let backend = FakeBackend::with_twin(twin_id(1), "Pump", &["Motor/speed"]);
+    backend.queue_registration(Err(BackendError::Failed("unknown variable".into())));
+    let (f, mut watcher, requester) = loaded_pump(&backend).await;
+
+    publish(&requester, "Pump/registerFunction", registration_request()).await;
+    wait_until("registration handed to the backend", || {
+        backend.registered().len() == 1
+    })
+    .await;
+    // a later successful registration is the next thing that is published: nothing came before it
+    let value = IntegerValue::new(3, chrono::Utc::now()).to_json();
+    backend.queue_registration(Ok(vec![element("Motor/out", &value)]));
+    publish(&requester, "Pump/registerFunction", registration_request()).await;
+    let seen = next_elements(&mut watcher, 1).await;
+    assert_eq!(seen, [("Pump/Motor/out".to_owned(), value)]);
+    assert_eq!(backend.registered().len(), 2);
+    assert_eq!(
+        f.service.stats().elements_skipped.load(Ordering::Relaxed),
+        0
     );
     f.broker.shutdown().await;
     f.service.shutdown().await;

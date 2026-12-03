@@ -60,6 +60,7 @@
 #include "MQTT/entities/values/RealValueEntity.h"
 #include "MQTT/entities/values/StringValueEntity.h"
 #include "MQTT/entities/FunctionValueEntity.h"
+#include "MQTT/entities/values/NaturalValueEntity.h"
 #include "State/ModelTree.h"
 #include "State/StateTracking.h"
 
@@ -792,17 +793,20 @@ namespace DigitalTwin::Model {
 		return elements;
 	}
 
-	void DigitalTwinModel::registerFunction(DigitalTwin::Communication::FunctionRegistrationRequest* functionRegistrationRequest)
+	std::vector<std::pair<std::string, std::shared_ptr<DigitalTwin::Communication::ValueEntity>>> DigitalTwinModel::registerFunction(DigitalTwin::Communication::FunctionRegistrationRequest* functionRegistrationRequest)
 	{
+		std::vector<std::pair<std::string, std::shared_ptr<DigitalTwin::Communication::ValueEntity>>> modelDelta;
+
 		std::string functionQualifiedName = functionRegistrationRequest->getQualifiedName();
 		if (functionQualifiedName.empty())
-			return;
+			return {};
+
 		std::cout << "Registering Function: " << functionQualifiedName << std::endl;
 		std::string functionPartsInDTCode = CPSBASELIB::STD_EXTENTION::StringExtention::replaceAll(functionQualifiedName, "::", "/");
 
 		const auto parts = CPSBASELIB::STD_EXTENTION::StringExtention::splitString(functionPartsInDTCode, '/');
 		if (parts.empty())
-			return;
+			return {};
 
 		std::string componentPath = "";
 		for (size_t i = 0; i < parts.size() - 1; i++)
@@ -859,20 +863,22 @@ namespace DigitalTwin::Model {
 				}
 
 				linkedArgument->addLinkToVariable(argument);
-
+				
 				function->appendParameter(argument);
+				function->appendParameterName(parameter.first);
 			}
 
-			const auto& returnVariablePath = functionRegistrationRequest->getLinkedReturnQualifiedName();
-			std::string returnValriablePathFinal = CPSBASELIB::STD_EXTENTION::StringExtention::replaceAll(returnVariablePath, "::", "/");
-			auto linkedArgument = getVariableWithAddress(returnValriablePathFinal);
-
-
-			element->appendFunction(function);
-
-
+			auto returnVariablePath = functionRegistrationRequest->getLinkedReturnQualifiedName();
+			std::string returnVariablePathFinal = CPSBASELIB::STD_EXTENTION::StringExtention::replaceAll(returnVariablePath, "::", "/");
+			auto linkedArgument = getVariableWithAddress(returnVariablePathFinal);
+			
+			linkedArgument->setFunctionInvocation(function);
+			//element->appendFunction(function);
+			modelDelta.push_back(std::make_pair(returnVariablePathFinal + "/" + functionName, createFunctionValueEntity(function)));
+			modelDelta.push_back(std::make_pair(returnVariablePathFinal + "/" + "return", createValueEntity(linkedArgument)));
 		}
 
+		return modelDelta;
 	}
 
 	Component* DigitalTwinModel::getComponentWithAddress(std::string address) {

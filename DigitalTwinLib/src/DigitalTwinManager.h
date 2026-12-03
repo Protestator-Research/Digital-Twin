@@ -95,6 +95,17 @@ namespace DigitalTwin {
         /** The subscriptions for the variable topics of a model; nothing is subscribed. */
         std::vector<std::pair<std::string, std::function<void(std::string, std::string)>>>
         collectVariableSubscriptions(const boost::uuids::uuid& twinId, Model::DigitalTwinModel* model);
+        /** Like collectVariableSubscriptions, for the given elements (paths relative to the twin name) only. */
+        std::vector<std::pair<std::string, std::function<void(std::string, std::string)>>>
+        makeVariableSubscriptions(const boost::uuids::uuid& twinId, Model::DigitalTwinModel* model,
+                                  const std::vector<std::pair<std::string, std::shared_ptr<DigitalTwin::Communication::ValueEntity>>>& elements);
+        /** Appends the subscription of `topic`; its values are written to `relativeTopic` of the model. */
+        void appendSubscription(std::vector<std::pair<std::string, std::function<void(std::string, std::string)>>>& subscriptions,
+                                const boost::uuids::uuid& twinId, Model::DigitalTwinModel* model, const std::string& topic,
+                                const std::string& relativeTopic, const std::string& variablePath);
+        /** Subscribes to the variable topics among the elements a registerFunction call created and keeps them. */
+        void subscribeToNewVariables(Model::DigitalTwinModel* model,
+                                     const std::vector<std::pair<std::string, std::shared_ptr<DigitalTwin::Communication::ValueEntity>>>& delta);
         std::function<void(const boost::uuids::uuid&, const Model::UpdateResult&)> VariableUpdateHandler;
         std::function<void(std::function<void()>)> CallbackDispatcher;
         // Protects CallbackDispatcher: it is replaced on the GUI thread while threads of an old connection may use it.

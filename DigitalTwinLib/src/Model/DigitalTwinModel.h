@@ -121,7 +121,15 @@ namespace DigitalTwin::Model {
 
 		std::vector<std::string> getElementStrings();
 		std::vector<std::pair<std::string, std::shared_ptr<DigitalTwin::Communication::ValueEntity>>> getElementValueEntities();
-		void registerFunction(DigitalTwin::Communication::FunctionRegistrationRequest* registrationRequest);
+		/**
+		 * Registers the function of a registerFunction request in the model.
+		 * @return The delta: the elements that this registration newly created, in the type of
+		 * getElementValueEntities(). The path of an element is relative to the twin name (the MQTT topic is
+		 * <TwinName>/<path>), like the paths of getElementValueEntities(); a function topic carries a function value
+		 * entity. Only additions are reported: elements that existed before (or whose value changed) and removals
+		 * are not part of it. Empty if nothing was created (also for an empty or unknown name).
+		 */
+		std::vector<std::pair<std::string, std::shared_ptr<DigitalTwin::Communication::ValueEntity>>> registerFunction(DigitalTwin::Communication::FunctionRegistrationRequest* registrationRequest);
 
 		void setUpdateModelFunction(std::function<void()> updateModel);
 

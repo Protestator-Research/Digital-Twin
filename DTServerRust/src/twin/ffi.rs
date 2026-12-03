@@ -19,6 +19,13 @@ mod bridge {
         message: String,
     }
 
+    /// Result of a function registration: the elements the registration created (path relative to the twin name).
+    struct FunctionRegistration {
+        code: i32,
+        message: String,
+        elements: Vec<TwinElement>,
+    }
+
     struct TwinLoad {
         code: i32,
         message: String,
@@ -62,7 +69,7 @@ mod bridge {
         fn facade_load_twin(project_id: &str, twin_id: &str) -> TwinLoad;
         /// Test/diagnostic support: `getJson()` of one value entity per type, no server needed.
         fn facade_sample_initial_values() -> Vec<TwinElement>;
-        fn facade_register_function(twin_id: &str, request_json: &str) -> CallResult;
+        fn facade_register_function(twin_id: &str, request_json: &str) -> FunctionRegistration;
         fn facade_release_twin(twin_id: &str) -> CallResult;
 
         /// `received_at_ms`: Unix time in milliseconds (UTC) at which the broker accepted the message.
@@ -153,9 +160,20 @@ impl TwinBackend for FfiBackend {
         })
     }
 
-    fn register_function(&self, twin_id: Uuid, request_json: &str) -> Result<(), BackendError> {
+    fn register_function(
+        &self,
+        twin_id: Uuid,
+        request_json: &str,
+    ) -> Result<Vec<TwinElement>, BackendError> {
         let r = bridge::facade_register_function(&twin_id.to_string(), request_json);
-        check(r.code, r.message)
+        check(r.code, r.message)?;
+        Ok(r.elements
+            .into_iter()
+            .map(|e| TwinElement {
+                path: e.path,
+                initial_json: e.initial_json,
+            })
+            .collect())
     }
 
     fn release_twin(&self, twin_id: Uuid) -> Result<(), BackendError> {

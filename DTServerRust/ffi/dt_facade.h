@@ -18,6 +18,7 @@ namespace dtrs {
     // Defined by the cxx bridge in src/twin/ffi.rs (the generated header is included by dt_facade.cpp).
     struct CallResult;
     struct TwinLoad;
+    struct FunctionRegistration;
     struct TwinElement;
     struct StoreConfig;
     struct StoreStats;
@@ -51,8 +52,11 @@ namespace dtrs {
     // Test/diagnostic support only (no server, no session): the getJson() of one value entity per type.
     rust::Vec<TwinElement> facade_sample_initial_values() noexcept;
 
-    // Hands a registerFunction payload to the model of the twin.
-    CallResult facade_register_function(rust::Str twin_id, rust::Str request_json) noexcept;
+    // Hands a registerFunction payload to the model of the twin and returns the delta: the elements that the
+    // registration newly created, as DigitalTwinModel::registerFunction reports them (path relative to the twin
+    // name, initial value from getJson(), like the elements of load_twin). Only additions; empty if nothing was
+    // created. On an error (code != CODE_OK, also an empty qualified name) no elements are returned.
+    FunctionRegistration facade_register_function(rust::Str twin_id, rust::Str request_json) noexcept;
 
     // Frees the model of the twin (a final checkpoint is written first if it changed). Unknown twins are not an
     // error.

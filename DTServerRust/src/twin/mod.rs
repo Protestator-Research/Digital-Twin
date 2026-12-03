@@ -11,6 +11,8 @@
 //!   `<TwinName>/<element>` for every variable (a variable whose initial value is invalid is skipped and counted)
 //!   and the empty registration request on
 //!   `<TwinName>/registerFunction`. Payloads of `<TwinName>/registerFunction` are forwarded to the backend.
+//!   The elements a successful registration creates (the delta returned by the backend) are published the same way and
+//!   become forwardable variables, without a reload.
 //!
 //! Login failures: the C++ server lets the exception end `runInstance`. Here the login happens in the
 //! background right after startup; if it fails (or the backend is not available) the error is logged and
@@ -33,7 +35,7 @@ pub mod ffi;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
 
 use thiserror::Error;
@@ -476,6 +478,14 @@ impl Shared {
             warn!(%twin, "a backend call of the previous load is still running; the reload goes on");
         }
 
+        // Function topics (payload with `parameters`) are outputs of the twin: a client write there must never
+        // reach backend.update_variable, so they are not forwardable paths. Decided by the shape, not by a successful
+        // classify: a function whose initial payload is invalid (e.g. a NaN parameter) must not become forwardable.
+        // The set belongs to this load: a reload makes a new one for the new forwarders, and a function registration
+        // adds the variables it creates (see `forward_registrations`).
+        let paths: Arc<RwLock<HashSet<String>>> =
+            Arc::new(RwLock::new(forwardable_paths(&info.elements)));
+
         // Subscribe before publishing, so a registration cannot be missed. The server's own empty
         // request is told apart by its origin.
         match self
@@ -487,6 +497,8 @@ impl Shared {
                     Arc::clone(self),
                     twin,
                     register_topic.clone(),
+                    info.name.clone(),
+                    Arc::clone(&paths),
                     subscription,
                 ));
                 self.add_forwarder(twin, handle);
@@ -496,15 +508,6 @@ impl Shared {
             }
         }
 
-        // Function topics (payload with `parameters`) are outputs of the twin: a client write there must never
-        // reach backend.update_variable, so they are not forwardable paths. Decided by the shape, not by a successful
-        // classify: a function whose initial payload is invalid (e.g. a NaN parameter) must not become forwardable.
-        let paths: HashSet<String> = info
-            .elements
-            .iter()
-            .filter(|e| !is_function_payload(&e.initial_json))
-            .map(|e| e.path.clone())
-            .collect();
         match self.hub.subscribe(
             &format!("{}/#", info.name),
             self.options.subscription_capacity.max(1),
@@ -524,32 +527,9 @@ impl Shared {
 
         self.loaded.lock().unwrap().insert(twin);
 
-        let mut published = 0usize;
-        let mut skipped = 0usize;
-        for element in &info.elements {
-            if !valid_element_path(&element.path) {
-                skipped += 1;
-                continue;
-            }
-            let topic = format!("{}/{}", info.name, element.path);
-            // the clients parse every value, so never publish something they would reject
-            if let Err(e) = classify(element.initial_json.as_bytes()) {
-                skipped += 1;
-                debug!(%twin, %topic, "initial value from the backend is not a valid value payload: {e}");
-                continue;
-            }
-            match self.hub.publish(&topic, element.initial_json.clone()) {
-                Ok(()) => published += 1,
-                Err(HubError::Closed) => return,
-                Err(e) => warn!(%twin, %topic, "cannot publish initial value: {e}"),
-            }
-        }
-        if skipped > 0 {
-            self.stats
-                .elements_skipped
-                .fetch_add(skipped as u64, Ordering::Relaxed);
-            warn!(%twin, skipped, "elements with an invalid topic path or initial value were not published");
-        }
+        let Some(published) = self.publish_elements(twin, &info.name, &info.elements) else {
+            return;
+        };
         let empty = FunctionRegistrationRequest {
             linked_variable_return: String::new(),
             linked_variables: Vec::new(),
@@ -566,6 +546,40 @@ impl Shared {
             published,
             "digital twin loaded, MQTT interface published"
         );
+    }
+
+    /// Publishes the elements of a twin on `<name>/<path>` with their initial value (origin of the server, which the
+    /// variable forwarder ignores). An element whose path is no valid topic, or whose value is no valid value payload
+    /// (clients parse every value, so never publish something they would reject), is skipped, counted in
+    /// `elements_skipped` and logged once per call. Returns the number of published elements, or `None` if the hub is
+    /// closed.
+    fn publish_elements(&self, twin: Uuid, name: &str, elements: &[TwinElement]) -> Option<usize> {
+        let mut published = 0usize;
+        let mut skipped = 0usize;
+        for element in elements {
+            if !valid_element_path(&element.path) {
+                skipped += 1;
+                continue;
+            }
+            let topic = format!("{name}/{}", element.path);
+            if let Err(e) = classify(element.initial_json.as_bytes()) {
+                skipped += 1;
+                debug!(%twin, %topic, "initial value from the backend is not a valid value payload: {e}");
+                continue;
+            }
+            match self.hub.publish(&topic, element.initial_json.clone()) {
+                Ok(()) => published += 1,
+                Err(HubError::Closed) => return None,
+                Err(e) => warn!(%twin, %topic, "cannot publish initial value: {e}"),
+            }
+        }
+        if skipped > 0 {
+            self.stats
+                .elements_skipped
+                .fetch_add(skipped as u64, Ordering::Relaxed);
+            warn!(%twin, skipped, "elements with an invalid topic path or initial value were not published");
+        }
+        Some(published)
     }
 
     /// Registers a forwarding task of the twin; it is aborted by [`Shared::stop_forwarders`] or at shutdown.
@@ -669,6 +683,8 @@ async fn forward_registrations(
     shared: Arc<Shared>,
     twin: Uuid,
     topic: String,
+    name: String,
+    paths: Arc<RwLock<HashSet<String>>>,
     mut subscription: HubSubscription,
 ) {
     let mut stop = shared.stop.clone();
@@ -703,7 +719,15 @@ async fn forward_registrations(
         })
         .await
         {
-            Ok(Ok(())) => debug!(%twin, function = %request.qualified_name, "function registered"),
+            Ok(Ok(delta)) => {
+                debug!(%twin, function = %request.qualified_name, created = delta.len(), "function registered");
+                // Forwardable before the first value is visible, so a client that reacts to it is not ignored.
+                // The lock is not held while publishing.
+                paths.write().unwrap().extend(forwardable_paths(&delta));
+                if shared.publish_elements(twin, &name, &delta).is_none() {
+                    return;
+                }
+            }
             Ok(Err(e)) => {
                 warn!(%twin, function = %request.qualified_name, "cannot register function: {e}")
             }
@@ -724,12 +748,22 @@ fn is_function_payload(json: &str) -> bool {
         .unwrap_or(false)
 }
 
-/// Hands client updates of the variables of a twin to the backend, with the time the hub accepted them.
+/// The paths of the elements that a client may write to: all but the function payloads, see `publish_interface`.
+fn forwardable_paths(elements: &[TwinElement]) -> HashSet<String> {
+    elements
+        .iter()
+        .filter(|e| !is_function_payload(&e.initial_json))
+        .map(|e| e.path.clone())
+        .collect()
+}
+
+/// Hands client updates of the variables of a twin to the backend, with the time the hub accepted them. `paths` is
+/// shared with the registration forwarder, which adds the variables a function registration creates.
 async fn forward_variable_updates(
     shared: Arc<Shared>,
     twin: Uuid,
     name: String,
-    paths: HashSet<String>,
+    paths: Arc<RwLock<HashSet<String>>>,
     mut sub: HubSubscription,
 ) {
     let prefix = format!("{name}/");
@@ -741,7 +775,8 @@ async fn forward_variable_updates(
         let Some(path) = message.topic.strip_prefix(&prefix) else {
             continue;
         };
-        if !paths.contains(path) {
+        let forwardable = paths.read().unwrap().contains(path);
+        if !forwardable {
             continue;
         } // registerFunction, Funktions-Topics usw.
           // ungültige Werte und Funktions-Payloads nicht an C++ geben (eine Variable nimmt nur einen einzelnen Wert an)

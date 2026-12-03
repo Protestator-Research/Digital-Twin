@@ -174,8 +174,14 @@ pub trait TwinBackend: Send + Sync + 'static {
     /// Loading a twin that is already loaded replaces the old model.
     fn load_twin(&self, project_id: Uuid, twin_id: Uuid) -> Result<TwinInfo, BackendError>;
 
-    /// Hands a `registerFunction` payload (valid JSON) to the model of the twin.
-    fn register_function(&self, twin_id: Uuid, request_json: &str) -> Result<(), BackendError>;
+    /// Hands a `registerFunction` payload (valid JSON) to the model of the twin. Returns the delta: the elements
+    /// the registration newly created (paths relative to the twin name, like [`TwinInfo::elements`]); only
+    /// additions, empty if nothing was created. The twin logic publishes them.
+    fn register_function(
+        &self,
+        twin_id: Uuid,
+        request_json: &str,
+    ) -> Result<Vec<TwinElement>, BackendError>;
 
     /// Frees the model of the twin. Unknown twins are not an error.
     fn release_twin(&self, twin_id: Uuid) -> Result<(), BackendError>;
@@ -218,7 +224,7 @@ impl TwinBackend for UnavailableBackend {
         Err(BackendError::NotAvailable)
     }
 
-    fn register_function(&self, _: Uuid, _: &str) -> Result<(), BackendError> {
+    fn register_function(&self, _: Uuid, _: &str) -> Result<Vec<TwinElement>, BackendError> {
         Err(BackendError::NotAvailable)
     }
 
