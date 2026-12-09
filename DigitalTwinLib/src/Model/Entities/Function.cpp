@@ -27,6 +27,8 @@ namespace DigitalTwin
         void Function::appendParameter(IVariable* variable)
         {
             Parameters.push_back(variable);
+            if (variable)
+                variable->addTriggeredFunction(this);
         }
 
         const std::vector<std::string>& Function::getParameterNames() const
@@ -49,6 +51,14 @@ namespace DigitalTwin
             ReturnValue = variable;
         }
 
+        void Function::trigger()
+        {
+            if (ReturnValue == nullptr)
+                return;
+            if (const auto observer = ReturnValue->getObserver())
+                observer->functionTriggered(*this);
+        }
+
         Function* Function::invocate()
         {
             const auto function = new Function(Name);
@@ -64,7 +74,10 @@ namespace DigitalTwin
             for (const auto argument : Parameters)
             {
                 const auto replacement = replacements.find(argument);
-                function->Parameters.push_back(replacement != replacements.end() ? replacement->second : argument);
+                const auto bound = replacement != replacements.end() ? replacement->second : argument;
+                function->Parameters.push_back(bound);
+                if (bound)
+                    bound->addTriggeredFunction(function);
             }
             function->ReturnValue = returnVariable;
             return function;

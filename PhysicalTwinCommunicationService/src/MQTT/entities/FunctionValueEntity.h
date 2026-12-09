@@ -3,6 +3,7 @@
 #include "values/ValueEntity.h"
 #include "../../cpp_physical_twin_communication_global.h"
 
+#include <chrono>
 #include <memory>
 #include <string>
 #include <utility>
@@ -36,6 +37,11 @@ namespace DigitalTwin::Communication {
 		 * @throws std::invalid_argument if a parameter entity is a nullptr or a name appears twice.
 		 */
 		explicit FunctionValueEntity(std::vector<NamedEntity> parameters);
+
+		/**
+		 * Like the constructor above, but the payload carries the given time_point instead of the current time.
+		 */
+		FunctionValueEntity(std::vector<NamedEntity> parameters, std::chrono::time_point<std::chrono::system_clock> timepoint);
 
 		/**
 		 * Parses a payload. The JSON carries no types, so the signature defines the entity type of each parameter.

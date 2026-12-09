@@ -13,6 +13,11 @@
 //!   `<TwinName>/registerFunction`. Payloads of `<TwinName>/registerFunction` are forwarded to the backend.
 //!   The elements a successful registration creates (the delta returned by the backend) are published the same way and
 //!   become forwardable variables, without a reload.
+//! - Function topics (`<TwinName>/<variablePath>/<functionName>`) are published at the load, once after a
+//!   registration and again whenever a client update of a variable triggers a function (an argument of the function
+//!   changed): the backend returns the payloads of the triggered functions and they are published with the current
+//!   parameter values, one payload per update. Function paths are never forwardable, so these publications are not
+//!   handed back to the backend.
 //!
 //! Login failures: the C++ server lets the exception end `runInstance`. Here the login happens in the
 //! background right after startup; if it fails (or the backend is not available) the error is logged and
@@ -713,13 +718,12 @@ async fn forward_registrations(
         let backend = Arc::clone(&shared.backend);
         TwinStats::bump(&shared.stats.registrations_forwarded);
         let gate = shared.gate(twin).lock_owned().await;
-        match tokio::task::spawn_blocking(move || {
-            let _gate = gate;
-            backend.register_function(twin, &json)
-        })
-        .await
+        // The gate is returned out of the closure and kept until the delta is published, so that the publication
+        // of an old load cannot overtake `publish_interface` of a reload.
+        match tokio::task::spawn_blocking(move || (backend.register_function(twin, &json), gate))
+            .await
         {
-            Ok(Ok(delta)) => {
+            Ok((Ok(delta), gate)) => {
                 debug!(%twin, function = %request.qualified_name, created = delta.len(), "function registered");
                 // Forwardable before the first value is visible, so a client that reacts to it is not ignored.
                 // The lock is not held while publishing.
@@ -727,8 +731,9 @@ async fn forward_registrations(
                 if shared.publish_elements(twin, &name, &delta).is_none() {
                     return;
                 }
+                drop(gate);
             }
-            Ok(Err(e)) => {
+            Ok((Err(e), _gate)) => {
                 warn!(%twin, function = %request.qualified_name, "cannot register function: {e}")
             }
             Err(e) => error!(%twin, "function registration ended abnormally: {e}"),
@@ -794,14 +799,26 @@ async fn forward_variable_updates(
         let (backend, path) = (Arc::clone(&shared.backend), path.to_owned());
         let received_at_ms = message.received_at_ms;
         let gate = shared.gate(twin).lock_owned().await;
+        // The gate is kept until the function payloads are published (see `forward_registrations`).
         match tokio::task::spawn_blocking(move || {
-            let _gate = gate;
-            backend.update_variable(twin, &path, &json, received_at_ms)
+            (
+                backend.update_variable(twin, &path, &json, received_at_ms),
+                gate,
+            )
         })
         .await
         {
-            Ok(Ok(())) => {}
-            Ok(Err(e)) => warn!(%twin, "cannot update variable: {e}"),
+            Ok((Ok(elements), gate)) => {
+                // The function payloads this update triggered. They are published with `Origin::Server` and their
+                // paths are not in `paths`, so this forwarder never hands them back to the backend. No lock is
+                // held here.
+                if !elements.is_empty() && shared.publish_elements(twin, &name, &elements).is_none()
+                {
+                    return;
+                }
+                drop(gate);
+            }
+            Ok((Err(e), _gate)) => warn!(%twin, "cannot update variable: {e}"),
             Err(e) => error!(%twin, "variable update ended abnormally: {e}"),
         }
     }

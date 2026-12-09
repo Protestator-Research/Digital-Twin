@@ -25,6 +25,9 @@ namespace DigitalTwin::Model
         ~Function() override;
 
         std::vector<IVariable*> getParameters() const;
+        /**
+         * Appends the next actual argument. A non-null argument registers this function as triggered by it.
+         */
         void appendParameter(IVariable* variable);
         /**
          * Formal parameter names from the function definition, in declaration order.
@@ -36,6 +39,11 @@ namespace DigitalTwin::Model
         void appendParameterName(const std::string& name);
         IVariable* getReturnVariable() const;
         void setReturnVariable(IVariable* variable);
+        /**
+         * Called by an argument when its value changed. Reports the function to the observer of the return
+         * variable; without return variable or observer nothing happens.
+         */
+        void trigger();
         /**
          * Creates an invocation: copies the formal parameter names and the return variable. The Parameters of the
          * invocation are empty and must be filled with the actual arguments, in order.

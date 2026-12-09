@@ -5,10 +5,32 @@
 namespace DigitalTwin::Model {
 	StateTracking::StateTracking(std::vector<ModelTreeEntry> entries) : Entries(std::move(entries))
 	{
+		std::map<std::string, const ModelTreeEntry*> entryOfPath;
+		for (const auto& entry : Entries)
+			entryOfPath[entry.info.path] = &entry;
+		// The MQTT interface (getAllMQTTVariables) lists Controllables and Measurables, and does not descend into Ports.
+		const auto hasFunctionTopic = [&entryOfPath](const ModelTreeEntry& entry) {
+			if (entry.info.kind != ElementKind::Controllable && entry.info.kind != ElementKind::Measurable)
+				return false;
+			std::string parent = entry.info.parentPath;
+			while (!parent.empty())
+			{
+				const auto found = entryOfPath.find(parent);
+				if (found == entryOfPath.end())
+					break;
+				if (found->second->info.kind == ElementKind::Port)
+					return false;
+				parent = found->second->info.parentPath;
+			}
+			return true;
+		};
+
 		for (auto& entry : Entries)
 		{
 			if (!entry.variable)
 				continue;
+			if (hasFunctionTopic(entry))
+				FunctionPathsOfVariable[entry.variable].push_back(entry.info.path);
 			VariableOfPath[entry.info.path] = entry.variable;
 			PathsOfVariable[entry.variable].push_back(entry.info.path);
 			entry.variable->setObserver(this);
@@ -30,6 +52,7 @@ namespace DigitalTwin::Model {
 	StateTracking::Scope::Scope(StateTracking& tracking) : Tracking(tracking)
 	{
 		Tracking.Changed.clear();
+		Tracking.Triggered.clear();
 		Tracking.Recording = true;
 	}
 
@@ -42,6 +65,30 @@ namespace DigitalTwin::Model {
 	{
 		if (Recording && std::find(Changed.begin(), Changed.end(), &variable) == Changed.end())
 			Changed.push_back(&variable);
+	}
+
+	void StateTracking::functionTriggered(Function& function)
+	{
+		if (Recording && std::find(Triggered.begin(), Triggered.end(), &function) == Triggered.end())
+			Triggered.push_back(&function);
+	}
+
+	std::vector<StateTracking::TriggeredFunction> StateTracking::collectTriggeredFunctions() const
+	{
+		std::vector<TriggeredFunction> triggered;
+		for (const auto function : Triggered)
+		{
+			const auto returnVariable = function->getReturnVariable();
+			if (returnVariable == nullptr)
+				continue;
+			if (returnVariable->getFunctionInvovation() != function)
+				continue;   // replaced by a later registration
+			const auto paths = FunctionPathsOfVariable.find(returnVariable);
+			if (paths == FunctionPathsOfVariable.end() || paths->second.empty())
+				continue;   // the return variable is not part of the tree or has no function topic
+			triggered.push_back(TriggeredFunction{function, paths->second});
+		}
+		return triggered;
 	}
 
 	std::vector<VariableChange> StateTracking::collectChanges(const IVariable* addressed, const std::string& addressedPath) const

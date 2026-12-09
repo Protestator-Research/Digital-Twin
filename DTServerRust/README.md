@@ -366,6 +366,15 @@ Rules and limits:
   paths that are no function payload to the set of variables that client writes are forwarded to, without a reload.
   A failed registration publishes nothing. The set belongs to the load: a reload replaces it. Removing topics is not
   supported;
+- `update_variable` returns the function payloads that the update triggered (path `<variablePath>/<functionName>`
+  relative to the twin name, JSON of the payload). The server publishes them with the same checks as the delta of a
+  registration (`publish_elements`), with `Origin::Server`. A function topic is therefore published again, with the
+  current parameter values and the `time_point` of the triggering value, whenever one of the arguments of the function
+  changes. Each update publishes the payload of every function it triggered, under every topic of that function (so one
+  update can produce several payloads; no batching across updates). The forwarder keeps the per-twin gate until the
+  payloads are published, so a reload cannot be overtaken by them. Function
+  paths are no forwardable variables, so these publications never come back as updates. A failed update publishes
+  nothing;
 - errors of the backend are logged and counted, never fatal; malformed `connectToTwin` payloads are ignored;
 - a download refused as unauthorized (HTTP 401 / not logged in) logs in again and is retried once;
 - a twin name that is empty, contains `+`, `#`, `/` or NUL, or starts with `$`, is rejected before anything is
@@ -383,7 +392,8 @@ The facade returns, per variable, the path and its initial value as JSON (`Digit
 `ValueEntity::getJson()`), so the initial value has the type of the variable (ScalarQuantities are Real, unknown types
 are provisionally Integer 0). A variable with a function invocation (from the SysML model or from a
 registration) is listed as `<variable>/<function>` and `<variable>/return` instead. The delta of a registration
-(`facade_register_function`) has the same element shape.
+(`facade_register_function`) has the same element shape, and so have the function payloads that
+`facade_update_variable` returns (`UpdateResult::functionCalls`; no elements on an error).
 The server classifies the type from the payload. The facade keeps its global state in a leaked
 singleton, so a blocking call that is still running when the process exits never races with static destruction.
 

@@ -9,7 +9,9 @@
 #include <string>
 #include <map>
 #include <any>
+#include <chrono>
 #include <functional>
+#include <optional>
 #include <boost/uuid/uuid.hpp>
 
 #include "../cpp_digital_twin_lib_global.h"
@@ -142,7 +144,7 @@ namespace DigitalTwin::Model {
 		 * Creates the payload entity of a function topic. It holds the input parameters of the function.
 		 * @return nullptr if the function is null, throws std::invalid_argument if parameter names are not unique.
 		 */
-		std::shared_ptr<DigitalTwin::Communication::FunctionValueEntity> createFunctionValueEntity(Function* function);
+		std::shared_ptr<DigitalTwin::Communication::FunctionValueEntity> createFunctionValueEntity(Function* function, std::optional<std::chrono::system_clock::time_point> timePoint = std::nullopt);
 
 	private:
 		Component* getComponentWithAddress(std::string address);

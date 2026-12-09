@@ -55,6 +55,8 @@ struct FakeBackend {
     gate: Mutex<Option<std_mpsc::Receiver<()>>>,
     /// What the next `register_function` calls return, in order; once empty they return an empty delta.
     registrations: Mutex<VecDeque<Result<Vec<TwinElement>, BackendError>>>,
+    /// What the next `update_variable` calls return, in order; once empty they return no elements.
+    update_results: Mutex<VecDeque<Result<Vec<TwinElement>, BackendError>>>,
     /// The next `update_variable` call takes this long (once).
     first_update_delay: Mutex<Option<Duration>>,
     /// Every load takes this long.
@@ -97,6 +99,11 @@ impl FakeBackend {
     /// The next registration returns this result.
     fn queue_registration(&self, result: Result<Vec<TwinElement>, BackendError>) {
         self.registrations.lock().unwrap().push_back(result);
+    }
+
+    /// The next `update_variable` call returns this result (the function payloads it triggered).
+    fn queue_update_result(&self, result: Result<Vec<TwinElement>, BackendError>) {
+        self.update_results.lock().unwrap().push_back(result);
     }
 
     fn loads(&self) -> Vec<(Uuid, Uuid)> {
@@ -184,7 +191,7 @@ impl TwinBackend for FakeBackend {
         path: &str,
         payload_json: &str,
         received_at_ms: i64,
-    ) -> Result<(), BackendError> {
+    ) -> Result<Vec<TwinElement>, BackendError> {
         {
             let mut state = self.state.lock().unwrap();
             state
@@ -202,7 +209,11 @@ impl TwinBackend for FakeBackend {
             std::thread::sleep(delay);
         }
         self.state.lock().unwrap().updates_finished += 1;
-        Ok(())
+        self.update_results
+            .lock()
+            .unwrap()
+            .pop_front()
+            .unwrap_or_else(|| Ok(Vec::new()))
     }
 
     fn configure_store(&self, _: &StoreSettings) -> Result<(), BackendError> {
@@ -1072,6 +1083,117 @@ async fn invalid_elements_of_a_registration_are_skipped_and_counted() {
         f.service.stats().elements_skipped.load(Ordering::Relaxed) == 2
     })
     .await;
+    f.broker.shutdown().await;
+    f.service.shutdown().await;
+}
+
+/// Waits for the next publication on `topic`, skipping the others (the client's own writes, which the watcher sees).
+async fn next_on_topic(watcher: &mut Client, topic: &str) -> String {
+    loop {
+        let (seen, payload) = watcher.next_publish().await;
+        if seen == topic {
+            return String::from_utf8(payload.to_vec()).unwrap();
+        }
+    }
+}
+
+#[tokio::test]
+async fn function_payloads_returned_by_an_update_are_published() {
+    let backend = FakeBackend::with_twin(twin_id(1), "Pump", &["Motor/speed"]);
+    let other = r#"{"time_point":"2026-11-19T10:00:05Z","parameters":[{"name":"p","value":2.5}]}"#;
+    backend.queue_update_result(Ok(vec![
+        element("Motor/add", FUNCTION_PAYLOAD),
+        element("Other/mul", other),
+    ]));
+    let (f, mut watcher, requester) = loaded_pump(&backend).await;
+
+    let value = IntegerValue::new(4, chrono::Utc::now()).to_json();
+    publish(&requester, "Pump/Motor/speed", value).await;
+    let mut seen = Vec::new();
+    while seen.len() < 2 {
+        let (topic, payload) = watcher.next_publish().await;
+        if topic != "Pump/Motor/speed" {
+            seen.push((topic, String::from_utf8(payload.to_vec()).unwrap()));
+        }
+    }
+    assert_eq!(
+        seen,
+        [
+            ("Pump/Motor/add".to_owned(), FUNCTION_PAYLOAD.to_owned()),
+            ("Pump/Other/mul".to_owned(), other.to_owned()),
+        ]
+    );
+    assert_eq!(backend.updates().len(), 1);
+    f.broker.shutdown().await;
+    f.service.shutdown().await;
+}
+
+#[tokio::test]
+async fn invalid_function_elements_of_an_update_are_skipped() {
+    let backend = FakeBackend::with_twin(twin_id(1), "Pump", &["Motor/speed"]);
+    let value = IntegerValue::new(3, chrono::Utc::now()).to_json();
+    backend.queue_update_result(Ok(vec![
+        element("bad/+", FUNCTION_PAYLOAD),
+        element("Motor/broken", "{value=0, timepoint=\"\"}"),
+        element("Motor/add", FUNCTION_PAYLOAD),
+    ]));
+    let (f, mut watcher, requester) = loaded_pump(&backend).await;
+
+    publish(&requester, "Pump/Motor/speed", value).await;
+    assert_eq!(
+        next_on_topic(&mut watcher, "Pump/Motor/add").await,
+        FUNCTION_PAYLOAD
+    );
+    wait_until("the skipped elements are counted", || {
+        f.service.stats().elements_skipped.load(Ordering::Relaxed) == 2
+    })
+    .await;
+    // nothing but the valid element was published
+    assert!(watcher.no_publish_within(Duration::from_millis(300)).await);
+    f.broker.shutdown().await;
+    f.service.shutdown().await;
+}
+
+#[tokio::test]
+async fn the_forwarder_keeps_working_after_a_failed_update() {
+    let backend = FakeBackend::with_twin(twin_id(1), "Pump", &["Motor/speed"]);
+    backend.queue_update_result(Err(BackendError::Failed("bad value".into())));
+    backend.queue_update_result(Ok(vec![element("Motor/add", FUNCTION_PAYLOAD)]));
+    let (f, mut watcher, requester) = loaded_pump(&backend).await;
+
+    let value = IntegerValue::new(3, chrono::Utc::now()).to_json();
+    publish(&requester, "Pump/Motor/speed", value.clone()).await;
+    wait_until("first update handled", || backend.updates().len() == 1).await;
+    publish(&requester, "Pump/Motor/speed", value).await;
+    // the forwarder still works: the second update is handled and its payload published
+    assert_eq!(
+        next_on_topic(&mut watcher, "Pump/Motor/add").await,
+        FUNCTION_PAYLOAD
+    );
+    f.broker.shutdown().await;
+    f.service.shutdown().await;
+}
+
+#[tokio::test]
+async fn the_servers_own_function_publication_is_not_handed_back_to_the_backend() {
+    let backend = FakeBackend::with_twin(twin_id(1), "Pump", &["Motor/speed"]);
+    backend.queue_update_result(Ok(vec![element("Motor/add", FUNCTION_PAYLOAD)]));
+    let (f, mut watcher, requester) = loaded_pump(&backend).await;
+
+    let value = IntegerValue::new(3, chrono::Utc::now()).to_json();
+    publish(&requester, "Pump/Motor/speed", value.clone()).await;
+    assert_eq!(
+        next_on_topic(&mut watcher, "Pump/Motor/add").await,
+        FUNCTION_PAYLOAD
+    );
+    // same hub path for the forwarder: a second update arrives after the own publication has been seen, so a
+    // looped call would already be visible as a second update before it
+    publish(&requester, "Pump/Motor/speed", value).await;
+    wait_until("second update", || backend.updates().len() >= 2).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let updates = backend.updates();
+    assert_eq!(updates.len(), 2, "{updates:?}");
+    assert!(updates.iter().all(|u| u.1 == "Motor/speed"), "{updates:?}");
     f.broker.shutdown().await;
     f.service.shutdown().await;
 }

@@ -25,7 +25,7 @@ namespace DigitalTwin::Model {
 
 		const std::vector<ModelTreeEntry>& entries() const;
 
-		/** Records the changes of variables while it lives, in the order of their first notification. */
+		/** Records the changes of variables and the triggered functions while it lives, in the order of their first notification. */
 		class CPPDIGITALTWINLIB_EXPORT Scope {
 		public:
 			explicit Scope(StateTracking& tracking);
@@ -44,6 +44,21 @@ namespace DigitalTwin::Model {
 		 */
 		std::vector<VariableChange> collectChanges(const IVariable* addressed, const std::string& addressedPath) const;
 
+		/** A function that was triggered and the tree paths of its return variable. */
+		struct TriggeredFunction {
+			Function* function = nullptr;
+			std::vector<std::string> returnVariablePaths;   // in tree order, never empty; only paths with a function topic
+		};
+
+		/**
+		 * The functions that were triggered by the recorded changes, in the order of their first trigger. Left out are
+		 * functions that are no longer the invocation of their return variable (replaced by a later registration)
+		 * and functions whose return variable has no function topic. The latter are the paths that
+		 * DigitalTwinModel::getElementValueEntities publishes: Controllables and Measurables that have no Port
+		 * among their ancestors (Attributes and variables of Ports get no function topic).
+		 */
+		std::vector<TriggeredFunction> collectTriggeredFunctions() const;
+
 		/** The current value of every variable of the tree. */
 		std::vector<VariableState> snapshot() const;
 
@@ -52,11 +67,16 @@ namespace DigitalTwin::Model {
 
 		void variableChanged(IVariable& variable) override;
 
+		/** Records the function (once) while a Scope lives. */
+		void functionTriggered(Function& function) override;
+
 	private:
 		std::vector<ModelTreeEntry> Entries;
 		std::map<std::string, IVariable*> VariableOfPath;
 		std::map<const IVariable*, std::vector<std::string>> PathsOfVariable;   // in tree order
+		std::map<const IVariable*, std::vector<std::string>> FunctionPathsOfVariable;   // the subset with a function topic
 		bool Recording = false;
 		std::vector<const IVariable*> Changed;
+		std::vector<Function*> Triggered;
 	};
 }

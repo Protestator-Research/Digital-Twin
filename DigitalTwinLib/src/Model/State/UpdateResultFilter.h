@@ -3,6 +3,7 @@
 
 #include <functional>
 #include <string>
+#include <utility>
 
 #include "StateTypes.h"
 
@@ -32,6 +33,7 @@ namespace DigitalTwin::Model {
 
 		UpdateResult filtered;
 		filtered.timePoint = result.timePoint;
+		filtered.functionCalls = std::move(result.functionCalls);
 		for (auto& change : result.changes) {
 			if (change.path != addressedPath && identityOf(change.path) == addressed)
 				continue;

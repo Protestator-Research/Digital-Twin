@@ -182,6 +182,26 @@ namespace DigitalTwin::Model {
 			//TODO Some Variable Types are missing that need to be filled.
 
 			result.changes = tracking.collectChanges(variableToBeEdited, variablePath);
+
+			// Every function that has a changed variable as argument now carries new parameter values. The topic is
+			// the same one getElementValueEntities uses: <path of the return variable>/<function name>.
+			for (const auto& triggered : tracking.collectTriggeredFunctions())
+			{
+				try
+				{
+					const auto entity = createFunctionValueEntity(triggered.function, result.timePoint);
+					if (!entity)
+						continue;
+					const auto json = entity->getJson();
+					for (const auto& returnPath : triggered.returnVariablePaths)
+						result.functionCalls.emplace_back(returnPath + "/" + triggered.function->getName(), json);
+				}
+				catch (const std::exception& e)
+				{
+					// The value is already set, a failing payload must not make the update fail.
+					std::cerr << "Function " << triggered.function->getName() << " is not published: " << e.what() << std::endl;
+				}
+			}
 		}
 		else
 			std::cout << "Error in Variable search. Variable not found." << std::endl;
@@ -203,6 +223,9 @@ namespace DigitalTwin::Model {
 		return stateTracking().snapshot();
 	}
 
+	// Limitation: the arguments of functions that were registered at runtime (registerFunction) are linked variables
+	// and are not updated here, because restoring sets values without propagation. They keep their old values until
+	// the linked variable changes. The server restores only before functions can be registered.
 	size_t DigitalTwinModel::restoreState(const std::vector<VariableState>& state)
 	{
 		return stateTracking().restore(state);
@@ -262,7 +285,7 @@ namespace DigitalTwin::Model {
 		return std::make_shared<IntegerValueEntity>(0); // Provisional default for unknown variable types.
 	}
 
-	std::shared_ptr<DigitalTwin::Communication::FunctionValueEntity> DigitalTwinModel::createFunctionValueEntity(Function* function)
+	std::shared_ptr<DigitalTwin::Communication::FunctionValueEntity> DigitalTwinModel::createFunctionValueEntity(Function* function, std::optional<std::chrono::system_clock::time_point> timePoint)
 	{
 		if (!function)
 			return nullptr;
@@ -281,6 +304,8 @@ namespace DigitalTwin::Model {
 				throw std::invalid_argument("function '" + function->getName() + "' has an unresolved argument for parameter '" + names[i] + "'");
 			parameters.emplace_back(names[i], createValueEntity(parameter));
 		}
+		if (timePoint)
+			return std::make_shared<DigitalTwin::Communication::FunctionValueEntity>(std::move(parameters), *timePoint);
 		return std::make_shared<DigitalTwin::Communication::FunctionValueEntity>(std::move(parameters));
 	}
 
@@ -822,60 +847,96 @@ namespace DigitalTwin::Model {
 			std::cout << "Element Found: " << element->getName() << std::endl;
 			std::string functionName = parts.back();
 
-			auto function = new Function(functionName);
+			// Resolve every variable first, so that an unknown path leaves no linked variable and no orphan function behind.
+			const auto resolve = [this](const std::string& qualifiedName) -> IVariable* {
+				try
+				{
+					return getVariableWithAddress(CPSBASELIB::STD_EXTENTION::StringExtention::replaceAll(qualifiedName, "::", "/"));
+				}
+				catch (const DigitalTwinAddressException&)
+				{
+					return nullptr;
+				}
+			};
 
+			std::vector<std::pair<std::string, IVariable*>> linkedArguments;   // formal parameter name, linked variable
 			for (const auto& parameter : functionRegistrationRequest->getLinkedVariablesWithQualifiedName())
 			{
-				std::string argumentPath = CPSBASELIB::STD_EXTENTION::StringExtention::replaceAll(parameter.second, "::", "/");
-				auto linkedArgument = getVariableWithAddress(argumentPath);
+				const auto linkedArgument = resolve(parameter.second);
+				if (linkedArgument == nullptr)
+				{
+					std::cerr << "Function " << functionQualifiedName << " is not registered: argument " << parameter.second << " not found." << std::endl;
+					throw DigitalTwinAddressException();
+				}
+				linkedArguments.emplace_back(parameter.first, linkedArgument);
+			}
 
+			const std::string returnVariablePathFinal = CPSBASELIB::STD_EXTENTION::StringExtention::replaceAll(
+				functionRegistrationRequest->getLinkedReturnQualifiedName(), "::", "/");
+			const auto returnVariable = resolve(functionRegistrationRequest->getLinkedReturnQualifiedName());
+			if (returnVariable == nullptr)
+			{
+				std::cerr << "Function " << functionQualifiedName << " is not registered: return variable " << returnVariablePathFinal << " not found." << std::endl;
+				throw DigitalTwinAddressException();
+			}
+
+			auto function = new Function(functionName);
+
+			for (const auto& [parameterName, linkedArgument] : linkedArguments)
+			{
 				IVariable* argument = nullptr;
-
+				// An unknown linked variable gives no type, the argument stays unresolved (nullptr).
 				switch (getTypeOfInternalType(linkedArgument->getType()))
 				{
 				case BOOLEAN:
-					argument = new BooleanVariable(parameter.first);
+					argument = new BooleanVariable(parameterName);
 					break;
 				case STRING:
-					argument = new StringVariable(parameter.first);
+					argument = new StringVariable(parameterName);
 					break;
 				case COMPLEX:
-					argument = new ComplexVariable(parameter.first);
+					argument = new ComplexVariable(parameterName);
 					break;
 				case REAL:
-					argument = new RealVariable(parameter.first);
+					argument = new RealVariable(parameterName);
 					break;
 				case RATIONAL:
-					argument = new RationalVariable(parameter.first);
+					argument = new RationalVariable(parameterName);
 					break;
 				case INTEGER:
-					argument = new IntegerVariable(parameter.first);
+					argument = new IntegerVariable(parameterName);
 					break;
 				case NATURAL:
-					argument = new IntegerVariable(parameter.first);
+					argument = new IntegerVariable(parameterName);
 					break;
 				case POSITIVE:
-					argument = new PositiveVariable(parameter.first);
+					argument = new PositiveVariable(parameterName);
 					break;
 				case NA:
 				default:
 					break;
 				}
 
-				linkedArgument->addLinkToVariable(argument);
+				// An unresolved argument is not linked (updateLinkedVariables would dereference it). The nullptr is
+				// still appended so that createFunctionValueEntity reports the unresolved argument as before.
+				if (argument != nullptr)
+				{
+					// Start with the current value; otherwise the payload carries the default until the linked variable changes.
+					argument->setStateValue(linkedArgument->getStateValue());
+					linkedArgument->addLinkToVariable(argument);
+				}
 				
 				function->appendParameter(argument);
-				function->appendParameterName(parameter.first);
+				function->appendParameterName(parameterName);
 			}
 
-			auto returnVariablePath = functionRegistrationRequest->getLinkedReturnQualifiedName();
-			std::string returnVariablePathFinal = CPSBASELIB::STD_EXTENTION::StringExtention::replaceAll(returnVariablePath, "::", "/");
-			auto linkedArgument = getVariableWithAddress(returnVariablePathFinal);
-			
-			linkedArgument->setFunctionInvocation(function);
+
+			returnVariable->setFunctionInvocation(function);
+			// Needed by Function::trigger to reach the observer of the return variable.
+			function->setReturnVariable(returnVariable);
 			//element->appendFunction(function);
 			modelDelta.push_back(std::make_pair(returnVariablePathFinal + "/" + functionName, createFunctionValueEntity(function)));
-			modelDelta.push_back(std::make_pair(returnVariablePathFinal + "/" + "return", createValueEntity(linkedArgument)));
+			modelDelta.push_back(std::make_pair(returnVariablePathFinal + "/" + "return", createValueEntity(returnVariable)));
 		}
 
 		return modelDelta;

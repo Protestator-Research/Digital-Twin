@@ -19,6 +19,7 @@ namespace dtrs {
     struct CallResult;
     struct TwinLoad;
     struct FunctionRegistration;
+    struct VariableUpdate;
     struct TwinElement;
     struct StoreConfig;
     struct StoreStats;
@@ -65,8 +66,11 @@ namespace dtrs {
     // Gibt ein Variablen-Update (topic path relativ zum Twin-Namen) an das Modell des Twins.
     // received_at_ms: Unix time in milliseconds (UTC) at which the broker accepted the message; it is the
     // received_at of the history rows. 0 or less means "now".
-    CallResult facade_update_variable(rust::Str twin_id, rust::Str path, rust::Str payload_json,
-                                      int64_t received_at_ms) noexcept;
+    // Returns the functions this update triggered (UpdateResult::functionCalls) as elements: path relative to the
+    // twin name (<variablePath>/<functionName>), initial_json = the function payload. On an error (code != CODE_OK)
+    // no elements are returned.
+    VariableUpdate facade_update_variable(rust::Str twin_id, rust::Str path, rust::Str payload_json,
+                                          int64_t received_at_ms) noexcept;
 
     // Creates the history store, once (a second call is an error), and the housekeeping thread. Never fails
     // because the database is down: the store connects in the background. 0 in queue_capacity, batch_size or

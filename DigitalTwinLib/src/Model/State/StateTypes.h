@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace DigitalTwin::Model {
@@ -80,5 +81,11 @@ namespace DigitalTwin::Model {
 	struct UpdateResult {
 		std::vector<VariableChange> changes;
 		std::optional<std::chrono::system_clock::time_point> timePoint;   // time_point of the payload
+		/**
+		 * Functions that were triggered by the changes (an argument changed), with the payload they now carry.
+		 * first: path relative to the twin, <variablePath>/<functionName> (the function topic); second: JSON of
+		 * the function payload. Empty if no function was triggered.
+		 */
+		std::vector<std::pair<std::string, std::string>> functionCalls;
 	};
 }

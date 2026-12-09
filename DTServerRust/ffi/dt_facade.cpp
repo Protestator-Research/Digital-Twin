@@ -692,9 +692,16 @@ namespace dtrs {
         });
     }
 
-    CallResult facade_update_variable(rust::Str twin_id, rust::Str path, rust::Str payload_json,
-                                      int64_t received_at_ms) noexcept {
-        return guarded([&]() -> CallResult {
+    VariableUpdate facade_update_variable(rust::Str twin_id, rust::Str path, rust::Str payload_json,
+                                          int64_t received_at_ms) noexcept {
+        VariableUpdate out{CODE_UNKNOWN_ERROR, rust::String(), rust::Vec<TwinElement>()};
+        auto fail = [&out](int32_t code, const std::string& message) {
+            out.code = code;
+            out.message = rust::String::lossy(message);
+            out.elements.clear();
+            return std::move(out);
+        };
+        try {
             const auto twinId = parseUuid(twin_id);
             std::shared_ptr<ModelEntry> entry;
             {
@@ -704,20 +711,32 @@ namespace dtrs {
                     entry = it->second;
             }
             if (!entry)
-                return result(CODE_NOT_FOUND, "no model loaded for this digital twin");
+                return fail(CODE_NOT_FOUND, "no model loaded for this digital twin");
 
             const auto receivedAt = fromMillis(received_at_ms);
             const auto store = currentStore();
 
             std::lock_guard modelLock(entry->ModelMutex);   // das Modell ist nicht thread-safe
             if (entry->Retired)
-                return result(CODE_NOT_FOUND, "the model of this digital twin was replaced or released");
+                return fail(CODE_NOT_FOUND, "the model of this digital twin was replaced or released");
             const auto update = entry->Model->updateVariable(std::string(path), std::string(payload_json));
             // The change set is queued under the same lock, so the queue order is the order of the updates.
             if (store)
                 recordHistory(*entry, *store, update, receivedAt);
-            return result(CODE_OK, "");
-        });
+            // The functions this update triggered (path relative to the twin name, payload JSON).
+            for (const auto& [functionPath, json] : update.functionCalls) {
+                TwinElement element;
+                element.path = rust::String::lossy(functionPath);
+                element.initial_json = rust::String::lossy(json);
+                out.elements.push_back(std::move(element));
+            }
+            out.code = CODE_OK;
+            return std::move(out);
+        } catch (const std::exception& e) {
+            return fail(codeFor(e), describe(e));
+        } catch (...) {
+            return fail(CODE_UNKNOWN_ERROR, "unknown C++ exception");
+        }
     }
 
     CallResult facade_store_configure(const StoreConfig& config) noexcept {

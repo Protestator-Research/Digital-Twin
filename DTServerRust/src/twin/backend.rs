@@ -188,14 +188,16 @@ pub trait TwinBackend: Send + Sync + 'static {
 
     /// Hands a client update of the value of a variable (`path` relative to the twin name, valid value payload)
     /// to the model. `received_at_ms` is when the broker accepted the message (Unix time in milliseconds, UTC);
-    /// the history is ordered by it.
+    /// the history is ordered by it. Returns the function payloads that this update triggered (paths relative to
+    /// the twin name, `<variablePath>/<functionName>`, like [`TwinInfo::elements`]); the twin logic publishes
+    /// them. Empty if the update triggered no function.
     fn update_variable(
         &self,
         twin_id: Uuid,
         path: &str,
         payload_json: &str,
         received_at_ms: i64,
-    ) -> Result<(), BackendError>;
+    ) -> Result<Vec<TwinElement>, BackendError>;
 
     /// Creates the history store and its housekeeping thread. Can be done once: a second call is an error.
     /// Twins loaded before the call are not recorded. It does not touch the database and does not fail because
@@ -232,7 +234,13 @@ impl TwinBackend for UnavailableBackend {
         Err(BackendError::NotAvailable)
     }
 
-    fn update_variable(&self, _: Uuid, _: &str, _: &str, _: i64) -> Result<(), BackendError> {
+    fn update_variable(
+        &self,
+        _: Uuid,
+        _: &str,
+        _: &str,
+        _: i64,
+    ) -> Result<Vec<TwinElement>, BackendError> {
         Err(BackendError::NotAvailable)
     }
 

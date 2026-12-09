@@ -6,11 +6,15 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <memory>
 #include <set>
 #include <string>
 #include <vector>
 
+#include "MQTT/entities/FunctionValueEntity.h"
+#include "MQTT/entities/values/RealValueEntity.h"
 #include "Model/Entities/Component.h"
+#include "Model/Entities/Function.h"
 #include "Model/Entities/Package.h"
 #include "Model/Entities/Port.h"
 #include "Model/Entities/Variables/BooleanVariable.h"
@@ -23,6 +27,7 @@
 #include "Model/State/ModelTree.h"
 #include "Model/State/StateTracking.h"
 #include "Model/State/StateTypes.h"
+#include "Model/State/UpdateResultFilter.h"
 #include "Model/State/ValueCodec.h"
 
 using namespace DigitalTwin::Model;
@@ -591,5 +596,238 @@ namespace {
 		EXPECT_DOUBLE_EQ(f.X->getValue(), 3.5);
 		EXPECT_EQ(f.PC->getValue(), 8);
 		EXPECT_EQ(f.PA->getValue(), "a");
+	}
+
+	// ---------------------------------------------------------------------------------------------------------
+	// Function triggers
+	// ---------------------------------------------------------------------------------------------------------
+
+	/**
+	 * Verify(x, y) with return variable Pkg/pm, built like the model builder does it: the arguments are the model
+	 * variables Root/x and Root/Sub/y themselves. The function is leaked on purpose, like the fixture.
+	 */
+	struct FunctionFixture : Fixture {
+		Function* Verify = new Function("Verify");
+
+		FunctionFixture()
+		{
+			Verify->appendParameterName("a");
+			Verify->appendParameterName("b");
+			Verify->appendParameter(X);
+			Verify->appendParameter(Y);
+			Verify->setReturnVariable(PM);
+			PM->setFunctionInvocation(Verify);
+		}
+	};
+
+	TEST(FunctionTrigger, ChangedArgumentTriggersTheFunctionOnce) {
+		FunctionFixture f;
+		StateTracking tracking(f.walk());
+		{
+			const StateTracking::Scope scope(tracking);
+			f.X->setValue(4.5);
+			f.X->setValue(5.5);   // a second change does not record the function again
+			const auto triggered = tracking.collectTriggeredFunctions();
+			ASSERT_EQ(triggered.size(), 1u);
+			EXPECT_EQ(triggered[0].function, f.Verify);
+			EXPECT_EQ(triggered[0].returnVariablePaths, std::vector<std::string>{"Pkg/pm"});
+			// The payload is built from the parameters of the function, they carry the new value.
+			const auto arguments = triggered[0].function->getParameters();
+			ASSERT_EQ(arguments.size(), 2u);
+			EXPECT_DOUBLE_EQ(static_cast<RealVariable*>(arguments[0])->getValue(), 5.5);
+		}
+	}
+
+	TEST(FunctionTrigger, UnrelatedChangeTriggersNothing) {
+		FunctionFixture f;
+		StateTracking tracking(f.walk());
+		const StateTracking::Scope scope(tracking);
+		f.PC->setValue(3);
+		EXPECT_TRUE(tracking.collectTriggeredFunctions().empty());
+	}
+
+	TEST(FunctionTrigger, ChangeThroughLinkedVariableTriggers) {
+		// Shape of registerFunction: the function takes new variables that are linked to the model variable.
+		FunctionFixture f;
+		auto* registered = new Function("Registered");
+		auto* argument = new RealVariable("arg");
+		f.X->addLinkToVariable(argument);
+		registered->appendParameterName("arg");
+		registered->appendParameter(argument);
+		registered->setReturnVariable(f.Y);
+		f.Y->setFunctionInvocation(registered);
+
+		StateTracking tracking(f.walk());
+		const StateTracking::Scope scope(tracking);
+		f.X->setValue(2.0);   // propagates to the argument, which is not part of the tree
+		const auto triggered = tracking.collectTriggeredFunctions();
+		ASSERT_EQ(triggered.size(), 2u);
+		std::set<Function*> functions{triggered[0].function, triggered[1].function};
+		EXPECT_TRUE(functions.count(registered));
+		EXPECT_TRUE(functions.count(f.Verify));
+		EXPECT_DOUBLE_EQ(argument->getValue(), 2.0);
+		for (const auto& entry : triggered)
+			if (entry.function == registered)
+				EXPECT_EQ(entry.returnVariablePaths, std::vector<std::string>{"Root/Sub/y"});
+	}
+
+	TEST(FunctionTrigger, FunctionOfTwoChangedArgumentsIsRecordedOnce) {
+		FunctionFixture f;
+		StateTracking tracking(f.walk());
+		const StateTracking::Scope scope(tracking);
+		f.X->setValue(1.0);
+		f.Y->setValue(2.0);
+		const auto triggered = tracking.collectTriggeredFunctions();
+		ASSERT_EQ(triggered.size(), 1u);
+		EXPECT_EQ(triggered[0].function, f.Verify);
+	}
+
+	TEST(FunctionTrigger, RestoreAndChangesOutsideAScopeTriggerNothing) {
+		FunctionFixture f;
+		StateTracking tracking(f.walk());
+		f.X->setValue(1.0);   // no scope
+		EXPECT_TRUE(tracking.collectTriggeredFunctions().empty());
+		tracking.restore({{"Root/x", ValueCodec::encodeReal(9.0)}});
+		EXPECT_DOUBLE_EQ(f.X->getValue(), 9.0);
+		EXPECT_TRUE(tracking.collectTriggeredFunctions().empty());
+	}
+
+	TEST(FunctionTrigger, NewScopeForgetsTheLastTriggers) {
+		FunctionFixture f;
+		StateTracking tracking(f.walk());
+		{
+			const StateTracking::Scope scope(tracking);
+			f.X->setValue(1.0);
+			EXPECT_EQ(tracking.collectTriggeredFunctions().size(), 1u);
+		}
+		const StateTracking::Scope scope(tracking);
+		EXPECT_TRUE(tracking.collectTriggeredFunctions().empty());
+	}
+
+	TEST(FunctionTrigger, ReturnVariableOutsideTheTreeIsSkipped) {
+		FunctionFixture f;
+		auto* outside = new RealVariable("outside");   // not part of the tree
+		auto* foreign = new Function("Foreign");
+		foreign->appendParameter(f.X);
+		foreign->setReturnVariable(outside);
+		StateTracking tracking(f.walk());
+		const StateTracking::Scope scope(tracking);
+		f.X->setValue(1.0);
+		const auto triggered = tracking.collectTriggeredFunctions();
+		ASSERT_EQ(triggered.size(), 1u);   // Foreign returns a variable that is not in the tree
+		EXPECT_EQ(triggered[0].function, f.Verify);
+	}
+
+	TEST(FunctionTrigger, ArgumentsRegisterOnceAndNullIsIgnored) {
+		RealVariable x("x");
+		Function function("F");
+		function.appendParameter(&x);
+		function.appendParameter(&x);
+		function.appendParameter(nullptr);
+		x.addTriggeredFunction(nullptr);
+		EXPECT_EQ(x.getTriggeredFunctions().size(), 1u);
+		function.trigger();   // no return variable: nothing happens
+	}
+
+	TEST(FunctionTrigger, RebindRegistersTheCopyAtItsArguments) {
+		RealVariable x("x");
+		RealVariable copyOfX("x");
+		RealVariable result("result");
+		Function function("F");
+		function.appendParameterName("a");
+		function.appendParameter(&x);
+		std::unique_ptr<Function> copy(function.rebind({{&x, &copyOfX}}, &result));
+		EXPECT_EQ(copyOfX.getTriggeredFunctions(), std::vector<Function*>{copy.get()});
+		EXPECT_EQ(x.getTriggeredFunctions(), std::vector<Function*>{&function});
+	}
+
+	TEST(FunctionTrigger, ReplacedInvocationNoLongerFires) {
+		FunctionFixture f;
+		auto* replacement = new Function("Verify");
+		replacement->appendParameterName("a");
+		replacement->appendParameter(f.X);
+		replacement->setReturnVariable(f.PM);
+		f.PM->setFunctionInvocation(replacement);   // like registerFunction on the same return variable
+
+		StateTracking tracking(f.walk());
+		const StateTracking::Scope scope(tracking);
+		f.X->setValue(1.0);
+		const auto triggered = tracking.collectTriggeredFunctions();
+		ASSERT_EQ(triggered.size(), 1u);   // the old function still has X as argument, but is not the invocation any more
+		EXPECT_EQ(triggered[0].function, replacement);
+	}
+
+	TEST(FunctionTrigger, InstantiatedComponentsReportTheirOwnCopies) {
+		// F(temp) -> set on a definition; temp is shared by all instances, set is copied with a rebound function.
+		auto* root = new Component("Root");
+		auto* definition = new Component("Def");
+		auto* temp = new RealVariable("temp");
+		auto* set = new IntegerVariable("set");
+		definition->appendMeasurable(temp);
+		definition->appendControllable(set);
+		auto* function = new Function("F");
+		function->appendParameterName("t");
+		function->appendParameter(temp);
+		function->setReturnVariable(set);
+		set->setFunctionInvocation(function);
+		root->appendComponent(definition->instantiate("i1"));
+		root->appendComponent(definition->instantiate("i2"));
+
+		StateTracking tracking({walkModelTree({}, {{"Root", root}}, {})});
+		const StateTracking::Scope scope(tracking);
+		temp->setValue(7.0);
+		const auto triggered = tracking.collectTriggeredFunctions();
+		std::set<std::string> paths;
+		for (const auto& entry : triggered) {
+			EXPECT_NE(entry.function, function);   // the definition's own invocation is not part of the tree
+			for (const auto& path : entry.returnVariablePaths)
+				paths.insert(path);
+		}
+		EXPECT_EQ(triggered.size(), 2u);
+		EXPECT_EQ(paths, (std::set<std::string>{"Root/i1/set", "Root/i2/set"}));
+	}
+
+	TEST(FunctionTrigger, AttributesAndPortVariablesGetNoFunctionTopic) {
+		FunctionFixture f;
+		for (IVariable* returnVariable : std::vector<IVariable*>{f.Note, f.PP, f.PA}) {
+			auto* function = new Function("G");
+			function->appendParameterName("a");
+			function->appendParameter(f.X);
+			function->setReturnVariable(returnVariable);
+			returnVariable->setFunctionInvocation(function);
+		}
+		StateTracking tracking(f.walk());
+		const StateTracking::Scope scope(tracking);
+		f.X->setValue(1.0);
+		const auto triggered = tracking.collectTriggeredFunctions();
+		ASSERT_EQ(triggered.size(), 1u);   // only Verify, whose return variable is a measurable
+		EXPECT_EQ(triggered[0].function, f.Verify);
+	}
+
+	TEST(FunctionValueEntity, CarriesTheGivenTimePoint) {
+		using namespace DigitalTwin::Communication;
+		const auto early = std::chrono::system_clock::now() - std::chrono::hours(5);
+		const auto late = early + std::chrono::hours(2);
+		const auto make = [](std::chrono::system_clock::time_point timePoint) {
+			return FunctionValueEntity({{"a", std::make_shared<RealValueEntity>(1.5)}}, timePoint);
+		};
+		auto first = make(early);
+		auto second = make(late);
+		EXPECT_EQ(first.getTimepoint(), early);
+		EXPECT_EQ(second.getTimepoint(), late);
+		EXPECT_NE(first.getJson(), second.getJson());
+		EXPECT_EQ(first.getJson(), make(early).getJson());
+	}
+
+	TEST(UpdateResultFilter, KeepsFunctionCallsAndTimePoint) {
+		UpdateResult result;
+		result.timePoint = std::chrono::system_clock::now();
+		result.changes.push_back(VariableChange{"A", ValueCodec::encodeReal(1.0), false});
+		result.functionCalls.emplace_back("A/F", "{}");
+		const auto filtered = dropAliasChanges(result, "A", [](const std::string&) -> const void* { return nullptr; });
+		EXPECT_EQ(filtered.functionCalls, result.functionCalls);
+		const auto resolved = dropAliasChanges(result, "A", [&result](const std::string&) -> const void* { return &result; });
+		EXPECT_EQ(resolved.functionCalls, result.functionCalls);
+		EXPECT_EQ(resolved.timePoint, result.timePoint);
 	}
 }

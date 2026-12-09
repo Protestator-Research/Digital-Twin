@@ -26,6 +26,13 @@ mod bridge {
         elements: Vec<TwinElement>,
     }
 
+    /// Result of a variable update: the function payloads the update triggered (path relative to the twin name).
+    struct VariableUpdate {
+        code: i32,
+        message: String,
+        elements: Vec<TwinElement>,
+    }
+
     struct TwinLoad {
         code: i32,
         message: String,
@@ -78,7 +85,7 @@ mod bridge {
             path: &str,
             payload_json: &str,
             received_at_ms: i64,
-        ) -> CallResult;
+        ) -> VariableUpdate;
 
         /// Creates the history store once; a second call is an error.
         fn facade_store_configure(config: &StoreConfig) -> CallResult;
@@ -187,14 +194,21 @@ impl TwinBackend for FfiBackend {
         path: &str,
         payload_json: &str,
         received_at_ms: i64,
-    ) -> Result<(), BackendError> {
+    ) -> Result<Vec<TwinElement>, BackendError> {
         let r = bridge::facade_update_variable(
             &twin_id.to_string(),
             path,
             payload_json,
             received_at_ms,
         );
-        check(r.code, r.message)
+        check(r.code, r.message)?;
+        Ok(r.elements
+            .into_iter()
+            .map(|e| TwinElement {
+                path: e.path,
+                initial_json: e.initial_json,
+            })
+            .collect())
     }
 
     fn configure_store(&self, settings: &StoreSettings) -> Result<(), BackendError> {
