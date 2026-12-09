@@ -5,14 +5,25 @@
 
 #include <algorithm>
 #include <cmath>
+#include <atomic>
+#include <thread>
 #include <limits>
 #include <memory>
 #include <set>
 #include <string>
 #include <vector>
 
+#include <boost/asio.hpp>
+#include <nlohmann/json.hpp>
+
+#include "BaseFuctions/StringExtention.hpp"
+#include "BECommunicationService.h"
+#include "DigitalTwinManager.h"
+#include "MQTT/entities/FunctionRegistrationRequest.hpp"
 #include "MQTT/entities/FunctionValueEntity.h"
+#include "MQTT/entities/JsonEntities.h"
 #include "MQTT/entities/values/RealValueEntity.h"
+#include "Model/DigitalTwinModel.h"
 #include "Model/Entities/Component.h"
 #include "Model/Entities/Function.h"
 #include "Model/Entities/Package.h"
@@ -24,11 +35,17 @@
 #include "Model/Entities/Variables/RationalVariable.h"
 #include "Model/Entities/Variables/RealVariable.h"
 #include "Model/Entities/Variables/StringVariable.h"
+#include "Model/ModelBlocks.h"
 #include "Model/State/ModelTree.h"
 #include "Model/State/StateTracking.h"
 #include "Model/State/StateTypes.h"
 #include "Model/State/UpdateResultFilter.h"
 #include "Model/State/ValueCodec.h"
+#include "entities/DigitalTwin.h"
+
+#include <kerml/root/annotations/TextualRepresentation.h>
+#include <sysmlv2/rest/entities/Commit.h>
+#include <sysmlv2/rest/entities/Project.h>
 
 using namespace DigitalTwin::Model;
 
@@ -620,13 +637,15 @@ namespace {
 		}
 	};
 
-	TEST(FunctionTrigger, ChangedArgumentTriggersTheFunctionOnce) {
+	TEST(FunctionTrigger, AllChangedArgumentsTriggerTheFunctionOnce) {
 		FunctionFixture f;
 		StateTracking tracking(f.walk());
 		{
 			const StateTracking::Scope scope(tracking);
 			f.X->setValue(4.5);
-			f.X->setValue(5.5);   // a second change does not record the function again
+			f.Y->setValue(1.5);
+			f.X->setValue(5.5);   // a further change does not record the function again
+			f.Y->setValue(2.5);
 			const auto triggered = tracking.collectTriggeredFunctions();
 			ASSERT_EQ(triggered.size(), 1u);
 			EXPECT_EQ(triggered[0].function, f.Verify);
@@ -660,6 +679,13 @@ namespace {
 		StateTracking tracking(f.walk());
 		const StateTracking::Scope scope(tracking);
 		f.X->setValue(2.0);   // propagates to the argument, which is not part of the tree
+		{
+			// Registered has the single argument that received the value; Verify still waits for y.
+			const auto first = tracking.collectTriggeredFunctions();
+			ASSERT_EQ(first.size(), 1u);
+			EXPECT_EQ(first[0].function, registered);
+		}
+		f.Y->setValue(1.0);
 		const auto triggered = tracking.collectTriggeredFunctions();
 		ASSERT_EQ(triggered.size(), 2u);
 		std::set<Function*> functions{triggered[0].function, triggered[1].function};
@@ -686,10 +712,148 @@ namespace {
 		FunctionFixture f;
 		StateTracking tracking(f.walk());
 		f.X->setValue(1.0);   // no scope
+		f.Y->setValue(1.0);
 		EXPECT_TRUE(tracking.collectTriggeredFunctions().empty());
-		tracking.restore({{"Root/x", ValueCodec::encodeReal(9.0)}});
+		tracking.restore({{"Root/x", ValueCodec::encodeReal(9.0)}, {"Root/Sub/y", ValueCodec::encodeReal(9.0)}});
 		EXPECT_DOUBLE_EQ(f.X->getValue(), 9.0);
 		EXPECT_TRUE(tracking.collectTriggeredFunctions().empty());
+	}
+
+	TEST(FunctionTrigger, ChangesOutsideAScopeDoNotCountAsDelivery) {
+		FunctionFixture f;
+		StateTracking tracking(f.walk());
+		f.X->setValue(1.0);   // outside a scope: no delivery
+		tracking.restore({{"Root/x", ValueCodec::encodeReal(2.0)}});
+		const StateTracking::Scope scope(tracking);
+		f.Y->setValue(1.0);   // x has delivered nothing that counts
+		EXPECT_TRUE(tracking.collectTriggeredFunctions().empty());
+		f.X->setValue(3.0);
+		EXPECT_EQ(tracking.collectTriggeredFunctions().size(), 1u);
+	}
+
+	TEST(FunctionTrigger, OneArgumentAloneDoesNotFire) {
+		FunctionFixture f;
+		StateTracking tracking(f.walk());
+		const StateTracking::Scope scope(tracking);
+		f.X->setValue(1.0);
+		EXPECT_TRUE(tracking.collectTriggeredFunctions().empty());
+	}
+
+	TEST(FunctionTrigger, CompletionAcrossTwoScopesFiresInTheSecondOnly) {
+		FunctionFixture f;
+		StateTracking tracking(f.walk());
+		{
+			const StateTracking::Scope scope(tracking);
+			f.X->setValue(1.0);
+			EXPECT_TRUE(tracking.collectTriggeredFunctions().empty());
+		}
+		{
+			const StateTracking::Scope scope(tracking);
+			f.Y->setValue(1.0);
+			const auto triggered = tracking.collectTriggeredFunctions();
+			ASSERT_EQ(triggered.size(), 1u);
+			EXPECT_EQ(triggered[0].function, f.Verify);
+		}
+	}
+
+	TEST(FunctionTrigger, AfterFiringAllArgumentsMustDeliverAgain) {
+		FunctionFixture f;
+		StateTracking tracking(f.walk());
+		{
+			const StateTracking::Scope scope(tracking);
+			f.X->setValue(1.0);
+			f.Y->setValue(1.0);
+			EXPECT_EQ(tracking.collectTriggeredFunctions().size(), 1u);
+		}
+		{
+			const StateTracking::Scope scope(tracking);
+			f.X->setValue(2.0);
+			EXPECT_TRUE(tracking.collectTriggeredFunctions().empty());
+			f.X->setValue(3.0);
+			EXPECT_TRUE(tracking.collectTriggeredFunctions().empty());
+		}
+		{
+			const StateTracking::Scope scope(tracking);
+			f.Y->setValue(2.0);   // y completes the second round
+			EXPECT_EQ(tracking.collectTriggeredFunctions().size(), 1u);
+		}
+	}
+
+	TEST(FunctionTrigger, RepeatedDeliveryOfOneArgumentDoesNotComplete) {
+		FunctionFixture f;
+		StateTracking tracking(f.walk());
+		for (int round = 0; round < 3; ++round) {
+			const StateTracking::Scope scope(tracking);
+			f.X->setValue(10.0 + round);
+			EXPECT_TRUE(tracking.collectTriggeredFunctions().empty());
+		}
+	}
+
+	TEST(FunctionTrigger, FunctionWithAnUnresolvedArgumentNeverFires) {
+		FunctionFixture f;
+		auto* unresolved = new Function("Unresolved");
+		unresolved->appendParameter(f.X);
+		unresolved->appendParameter(nullptr);
+		unresolved->setReturnVariable(f.PC);
+		f.PC->setFunctionInvocation(unresolved);
+		StateTracking tracking(f.walk());
+		const StateTracking::Scope scope(tracking);
+		f.X->setValue(1.0);
+		f.X->setValue(2.0);
+		const auto triggered = tracking.collectTriggeredFunctions();
+		for (const auto& entry : triggered)
+			EXPECT_NE(entry.function, unresolved);
+	}
+
+	TEST(FunctionTrigger, FunctionWithoutArgumentsNeverFires) {
+		FunctionFixture f;
+		auto* none = new Function("None");
+		none->setReturnVariable(f.PC);
+		f.PC->setFunctionInvocation(none);
+		StateTracking tracking(f.walk());
+		const StateTracking::Scope scope(tracking);
+		f.X->setValue(1.0);
+		f.Y->setValue(1.0);
+		for (const auto& entry : tracking.collectTriggeredFunctions())
+			EXPECT_NE(entry.function, none);
+	}
+
+	TEST(FunctionTrigger, SameVariableForTwoParametersFiresOnOneChange) {
+		FunctionFixture f;
+		auto* twice = new Function("Twice");
+		twice->appendParameter(f.X);
+		twice->appendParameter(f.X);
+		twice->setReturnVariable(f.PC);
+		f.PC->setFunctionInvocation(twice);
+		StateTracking tracking(f.walk());
+		const StateTracking::Scope scope(tracking);
+		f.X->setValue(1.0);
+		const auto triggered = tracking.collectTriggeredFunctions();
+		ASSERT_EQ(triggered.size(), 1u);   // Verify still waits for y
+		EXPECT_EQ(triggered[0].function, twice);
+	}
+
+	TEST(FunctionTrigger, ReturnVariableOfOneFunctionCanBeTheArgumentOfAnother) {
+		FunctionFixture f;
+		auto* next = new Function("Next");
+		next->appendParameterName("v");
+		next->appendParameter(f.PM);   // the return variable of Verify
+		next->setReturnVariable(f.PC);
+		f.PC->setFunctionInvocation(next);
+		StateTracking tracking(f.walk());
+		const StateTracking::Scope scope(tracking);
+		f.X->setValue(1.0);
+		f.Y->setValue(1.0);
+		{
+			const auto triggered = tracking.collectTriggeredFunctions();
+			ASSERT_EQ(triggered.size(), 1u);
+			EXPECT_EQ(triggered[0].function, f.Verify);
+		}
+		f.PM->setValue(5.0);   // the result of Verify arrives (like an update of <pm>/return)
+		const auto triggered = tracking.collectTriggeredFunctions();
+		ASSERT_EQ(triggered.size(), 2u);
+		EXPECT_EQ(triggered[1].function, next);
+		EXPECT_EQ(triggered[1].returnVariablePaths, std::vector<std::string>{"Pkg/pc"});
 	}
 
 	TEST(FunctionTrigger, NewScopeForgetsTheLastTriggers) {
@@ -698,6 +862,7 @@ namespace {
 		{
 			const StateTracking::Scope scope(tracking);
 			f.X->setValue(1.0);
+			f.Y->setValue(1.0);
 			EXPECT_EQ(tracking.collectTriggeredFunctions().size(), 1u);
 		}
 		const StateTracking::Scope scope(tracking);
@@ -713,6 +878,7 @@ namespace {
 		StateTracking tracking(f.walk());
 		const StateTracking::Scope scope(tracking);
 		f.X->setValue(1.0);
+		f.Y->setValue(1.0);
 		const auto triggered = tracking.collectTriggeredFunctions();
 		ASSERT_EQ(triggered.size(), 1u);   // Foreign returns a variable that is not in the tree
 		EXPECT_EQ(triggered[0].function, f.Verify);
@@ -726,7 +892,7 @@ namespace {
 		function.appendParameter(nullptr);
 		x.addTriggeredFunction(nullptr);
 		EXPECT_EQ(x.getTriggeredFunctions().size(), 1u);
-		function.trigger();   // no return variable: nothing happens
+		function.trigger(x);   // no return variable: nothing happens
 	}
 
 	TEST(FunctionTrigger, RebindRegistersTheCopyAtItsArguments) {
@@ -752,6 +918,7 @@ namespace {
 		StateTracking tracking(f.walk());
 		const StateTracking::Scope scope(tracking);
 		f.X->setValue(1.0);
+		f.Y->setValue(1.0);   // the old function is complete now, and is consumed
 		const auto triggered = tracking.collectTriggeredFunctions();
 		ASSERT_EQ(triggered.size(), 1u);   // the old function still has X as argument, but is not the invocation any more
 		EXPECT_EQ(triggered[0].function, replacement);
@@ -787,6 +954,124 @@ namespace {
 		EXPECT_EQ(paths, (std::set<std::string>{"Root/i1/set", "Root/i2/set"}));
 	}
 
+	namespace {
+		/// Updates the variable and returns the return variable paths of every function that fired because of it.
+		std::set<std::string> firedPaths(StateTracking& tracking, IVariable* variable, double value) {
+			const StateTracking::Scope scope(tracking);
+			static_cast<RealVariable*>(variable)->setValue(value);
+			std::set<std::string> paths;
+			for (const auto& entry : tracking.collectTriggeredFunctions())
+				for (const auto& path : entry.returnVariablePaths)
+					paths.insert(path);
+			return paths;
+		}
+
+		Function* invocationOf(Function* function, std::vector<IVariable*> arguments, IVariable* returnVariable) {
+			for (const auto argument : arguments) {
+				function->appendParameterName("p");
+				function->appendParameter(argument);
+			}
+			function->setReturnVariable(returnVariable);
+			returnVariable->setFunctionInvocation(function);
+			return function;
+		}
+	}
+
+	TEST(FunctionTrigger, InstantiatedMeasurableWithFunctionIsACopyBoundToTheInstance) {
+		auto* root = new Component("Root");
+		auto* definition = new Component("Def");
+		auto* a = new RealVariable("a");
+		auto* shared = new RealVariable("shared");   // measurable without function
+		auto* s = new RealVariable("s");             // measurable with function
+		definition->appendControllable(a);
+		definition->appendMeasurable(shared);
+		definition->appendMeasurable(s);
+		auto* function = invocationOf(new Function("F"), {a}, s);
+		auto* i1 = definition->instantiate("i1");
+		auto* i2 = definition->instantiate("i2");
+		root->appendComponent(i1);
+		root->appendComponent(i2);
+
+		EXPECT_EQ(i1->getMeasurable("shared"), shared);
+		EXPECT_EQ(i2->getMeasurable("shared"), shared);
+		EXPECT_NE(i1->getMeasurable("s"), s);
+		EXPECT_NE(i1->getMeasurable("s"), i2->getMeasurable("s"));
+		EXPECT_EQ(definition->getMeasurable("s"), s);
+		EXPECT_EQ(s->getFunctionInvovation(), function);   // the definition keeps its own invocation
+		const auto* inv1 = i1->getMeasurable("s")->getFunctionInvovation();
+		const auto* inv2 = i2->getMeasurable("s")->getFunctionInvovation();
+		ASSERT_NE(inv1, nullptr);
+		ASSERT_NE(inv2, nullptr);
+		EXPECT_NE(inv1, inv2);
+		EXPECT_NE(inv1, function);
+		EXPECT_EQ(inv1->getReturnVariable(), i1->getMeasurable("s"));
+		EXPECT_EQ(inv1->getParameters(), std::vector<IVariable*>{i1->getControllable("a")});
+		EXPECT_EQ(inv2->getParameters(), std::vector<IVariable*>{i2->getControllable("a")});
+		EXPECT_EQ(function->getParameters(), std::vector<IVariable*>{a});
+
+		StateTracking tracking({walkModelTree({}, {{"Root", root}}, {})});
+		EXPECT_EQ(firedPaths(tracking, i1->getControllable("a"), 1.0), std::set<std::string>{"Root/i1/s"});
+		EXPECT_EQ(firedPaths(tracking, i2->getControllable("a"), 2.0), std::set<std::string>{"Root/i2/s"});
+		EXPECT_TRUE(firedPaths(tracking, a, 3.0).empty());   // the definition's variable is not part of the tree
+	}
+
+	TEST(FunctionTrigger, InstantiateRebindsArgumentsDeclaredAfterTheFunctionAndFunctionCarryingMeasurables) {
+		// Variables are visited by name: the controllable "c" has an argument "z" that comes later, and an
+		// argument "m" that is a measurable with a function itself. "x" is a measurable argument that stays shared.
+		auto* root = new Component("Root");
+		auto* definition = new Component("Def");
+		auto* c = new RealVariable("c");
+		auto* z = new RealVariable("z");
+		auto* x = new RealVariable("x");
+		auto* m = new RealVariable("m");
+		definition->appendControllable(c);
+		definition->appendControllable(z);
+		definition->appendMeasurable(m);
+		definition->appendMeasurable(x);
+		invocationOf(new Function("G"), {z}, m);
+		invocationOf(new Function("H"), {z, m, x}, c);
+		auto* i1 = definition->instantiate("i1");
+		auto* i2 = definition->instantiate("i2");
+		root->appendComponent(i1);
+		root->appendComponent(i2);
+
+		const std::vector<IVariable*> expected{i1->getControllable("z"), i1->getMeasurable("m"), x};
+		EXPECT_EQ(i1->getControllable("c")->getFunctionInvovation()->getParameters(), expected);
+		EXPECT_EQ(i1->getMeasurable("m")->getFunctionInvovation()->getParameters(),
+		          std::vector<IVariable*>{i1->getControllable("z")});
+
+		StateTracking tracking({walkModelTree({}, {{"Root", root}}, {})});
+		// z delivers to G (-> m) and to H (-> c), but H waits for m and x as well.
+		EXPECT_EQ(firedPaths(tracking, i1->getControllable("z"), 1.0), std::set<std::string>{"Root/i1/m"});
+		// The shared x delivers to H of both instances; i2 has delivered nothing else.
+		EXPECT_TRUE(firedPaths(tracking, x, 1.0).empty());
+		// m of i1 delivers to H of i1 only, which is now complete.
+		EXPECT_EQ(firedPaths(tracking, i1->getMeasurable("m"), 2.0), std::set<std::string>{"Root/i1/c"});
+		// H of i2 still waits for z and m.
+		EXPECT_TRUE(firedPaths(tracking, i2->getMeasurable("m"), 2.0).empty());
+	}
+
+	TEST(FunctionTrigger, InstantiateRebindsArgumentsInNestedParts) {
+		auto* root = new Component("Root");
+		auto* inner = new Component("Inner");
+		auto* in = new RealVariable("in");
+		inner->appendControllable(in);
+		auto* outer = new Component("Outer");
+		outer->appendComponent(inner);
+		auto* out = new RealVariable("out");
+		outer->appendMeasurable(out);
+		invocationOf(new Function("N"), {in}, out);   // an argument that lives in a nested part
+		auto* instance = outer->instantiate("o");
+		root->appendComponent(instance);
+
+		const auto* invocation = instance->getMeasurable("out")->getFunctionInvovation();
+		ASSERT_NE(invocation, nullptr);
+		EXPECT_EQ(invocation->getParameters(), std::vector<IVariable*>{instance->getComponent("Inner")->getControllable("in")});
+		StateTracking tracking({walkModelTree({}, {{"Root", root}}, {})});
+		EXPECT_EQ(firedPaths(tracking, instance->getComponent("Inner")->getControllable("in"), 1.0),
+		          std::set<std::string>{"Root/o/out"});
+	}
+
 	TEST(FunctionTrigger, AttributesAndPortVariablesGetNoFunctionTopic) {
 		FunctionFixture f;
 		for (IVariable* returnVariable : std::vector<IVariable*>{f.Note, f.PP, f.PA}) {
@@ -799,6 +1084,7 @@ namespace {
 		StateTracking tracking(f.walk());
 		const StateTracking::Scope scope(tracking);
 		f.X->setValue(1.0);
+		f.Y->setValue(1.0);
 		const auto triggered = tracking.collectTriggeredFunctions();
 		ASSERT_EQ(triggered.size(), 1u);   // only Verify, whose return variable is a measurable
 		EXPECT_EQ(triggered[0].function, f.Verify);
@@ -829,5 +1115,349 @@ namespace {
 		const auto resolved = dropAliasChanges(result, "A", [&result](const std::string&) -> const void* { return &result; });
 		EXPECT_EQ(resolved.functionCalls, result.functionCalls);
 		EXPECT_EQ(resolved.timePoint, result.timePoint);
+	}
+
+	// ---------------------------------------------------------------------------------------------------------
+	// Function join through a real DigitalTwinModel
+	// ---------------------------------------------------------------------------------------------------------
+
+	/**
+	 * Answers every GET with the elements of one document commit as JSON, on a loopback port. It stands in for the
+	 * SysML v2 server that DigitalTwinModel::buildDigitalTwinModel downloads the model code from (through the
+	 * DigitalTwinManager and the CommunicationService, which are not virtual); nothing else of the server is needed.
+	 */
+	class StubModelServer {
+	public:
+		explicit StubModelServer(const std::string& modelCode)
+			: Acceptor(Context, boost::asio::ip::tcp::endpoint(boost::asio::ip::make_address("127.0.0.1"), 0))
+		{
+			const auto commit = createDocumentCommit("Doc", {std::make_shared<KerML::Entities::TextualRepresentation>("SysMLv2", modelCode)});
+			nlohmann::json elements = nlohmann::json::array();
+			for (const auto& element : commit.Elements)
+				elements.push_back(nlohmann::json::parse(element->serializeToJson()));
+			Body = elements.dump();
+			Worker = std::thread([this] { serve(); });
+		}
+
+		~StubModelServer()
+		{
+			Stopping = true;
+			boost::system::error_code ignored;
+			boost::asio::io_context wake;
+			boost::asio::ip::tcp::socket socket(wake);
+			socket.connect(Acceptor.local_endpoint(), ignored);   // unblocks accept()
+			Worker.join();
+		}
+
+		std::string url() const { return "http://127.0.0.1:" + std::to_string(Acceptor.local_endpoint().port()); }
+
+	private:
+		void serve()
+		{
+			while (!Stopping) {
+				boost::asio::ip::tcp::socket socket(Context);
+				boost::system::error_code error;
+				Acceptor.accept(socket, error);
+				if (error || Stopping)
+					continue;
+				boost::asio::streambuf request;
+				boost::asio::read_until(socket, request, "\r\n\r\n", error);
+				const std::string response = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: " +
+				                             std::to_string(Body.size()) + "\r\nConnection: close\r\n\r\n" + Body;
+				boost::asio::write(socket, boost::asio::buffer(response), error);
+				socket.shutdown(boost::asio::ip::tcp::socket::shutdown_both, error);
+			}
+		}
+
+		boost::asio::io_context Context;
+		boost::asio::ip::tcp::acceptor Acceptor;
+		std::string Body;
+		std::atomic<bool> Stopping{false};
+		std::thread Worker;
+	};
+
+	/// A fixed time point (seconds after a base far in the past), so that it can be told from the current time.
+	std::chrono::system_clock::time_point timePointOf(int second)
+	{
+		return std::chrono::system_clock::time_point(std::chrono::seconds(1700000000 + second));
+	}
+
+	/**
+	 * A model with a part Machine (instance m) in the package Plant. It holds two functions that the model builder
+	 * creates from invocation expressions, Mix(a, b) -> r with two arguments and Twice(x) -> y with one (their
+	 * return variables are controllables or measurables: those are copied per instance together with an own
+	 * function invocation), and the variables u, v (controllable) and w (measurable) that registerFunction links a function to.
+	 * The topics of the variables of the instance are Plant/m/<name>.
+	 */
+	const char* const JOIN_MODEL_CODE = R"(package Plant {
+	private import ScalarValues::*;
+	metadata def Measurable;
+	metadata def Controllable;
+	calc def Mix { in a : Real; in b : Real; return : Real; }
+	calc def Twice { in x : Real; return : Real; }
+	part def Machine {
+		attribute a : Real { @Controllable; }
+		attribute b : Real { @Controllable; }
+		attribute r : Real = Mix(a, b) { @Controllable; }
+		attribute s : Real = Mix(a, b) { @Measurable; }
+		attribute x : Real { @Controllable; }
+		attribute y : Real = Twice(x) { @Controllable; }
+		attribute u : Real { @Controllable; }
+		attribute v : Real { @Controllable; }
+		attribute w : Real { @Measurable; }
+	}
+	part m : Machine;
+})";
+
+	/// libcurl sends requests to 127.0.0.1 through http_proxy / ALL_PROXY unless no_proxy lists it, and the stub
+	/// server is not reachable through a proxy. Appends the loopback addresses to no_proxy, once per process.
+	bool bypassProxyForLoopback()
+	{
+		static const bool done = [] {
+			for (const char* name : {"no_proxy", "NO_PROXY"})
+			{
+				const char* current = std::getenv(name);
+				std::string value = current ? current : "";
+				if (!value.empty())
+					value += ",";
+				value += "127.0.0.1,localhost";
+				setenv(name, value.c_str(), 1);
+			}
+			return true;
+		}();
+		return done;
+	}
+
+	/// A DigitalTwinModel built through the real code path (manager, communication service, model builder) from
+	/// JOIN_MODEL_CODE; only the HTTP server behind the communication service is the stub.
+	struct JoinModel {
+		bool LoopbackWithoutProxy = bypassProxyForLoopback();   // first member: before the first request
+		StubModelServer Server{JOIN_MODEL_CODE};
+		BACKEND_COMMUNICATION::CommunicationService Service{Server.url(), ""};
+		DigitalTwin::DigitalTwinManager Manager{&Service, nullptr, false};
+		std::shared_ptr<SysMLv2::REST::Project> Project = std::make_shared<SysMLv2::REST::Project>("Plant", "", "main");
+		std::shared_ptr<SysMLv2::REST::Commit> Commit = std::make_shared<SysMLv2::REST::Commit>("test", Project);
+		std::shared_ptr<SysMLv2::REST::DigitalTwin> Twin = std::make_shared<SysMLv2::REST::DigitalTwin>("Twin", Project, Commit);
+		DigitalTwinModel Model{Twin, &Manager};
+
+		/// Registers Blend(p = Plant/m/u, q = Plant/m/v) with the return variable Plant/m/w, like a computing client does.
+		void registerBlend()
+		{
+			DigitalTwin::Communication::FunctionRegistrationRequest request(
+				"Plant::Blend", {{"p", "Plant::m::u"}, {"q", "Plant::m::v"}}, "Plant::m::w");
+			const auto delta = Model.registerFunction(&request);
+			ASSERT_EQ(delta.size(), 2u);   // the function topic and the return topic
+		}
+	};
+
+	/// The JSON payload of a real variable; the time point is a fixed one, so that it differs from "now".
+	std::string realPayload(double value, int second)
+	{
+		nlohmann::json json;
+		json[DigitalTwin::Communication::JsonEntities::VALUE_ENTITY] = value;
+		json[DigitalTwin::Communication::JsonEntities::TIME_POINT_ENTITY] =
+			CPSBASELIB::STD_EXTENTION::StringExtention::timepointToString(timePointOf(second));
+		return json.dump();
+	}
+
+	/// The value of the parameter `name` of a function payload.
+	double parameterOf(const std::string& functionPayload, const std::string& name)
+	{
+		const auto json = nlohmann::json::parse(functionPayload);
+		for (const auto& parameter : json["parameters"])
+			if (parameter["name"] == name)
+				return parameter[DigitalTwin::Communication::JsonEntities::VALUE_ENTITY].get<double>();
+		ADD_FAILURE() << "no parameter " << name << " in " << functionPayload;
+		return 0.0;
+	}
+
+	std::string timePointOfPayload(const std::string& functionPayload)
+	{
+		return nlohmann::json::parse(functionPayload)[DigitalTwin::Communication::JsonEntities::TIME_POINT_ENTITY].get<std::string>();
+	}
+
+	/// A function with two arguments in JoinModel, built by the model builder or registered with registerFunction.
+	struct JoinCase {
+		std::string Name;
+		bool Registered;
+		std::string FirstPath, SecondPath;           // the two arguments in the model
+		std::string FirstParameter, SecondParameter; // their names in the function payload
+		std::string Topic;                           // <return variable>/<function name>
+	};
+
+	void PrintTo(const JoinCase& joinCase, std::ostream* out) { *out << joinCase.Name; }
+
+	class FunctionJoinEndToEnd : public ::testing::TestWithParam<JoinCase> {
+	protected:
+		void SetUp() override
+		{
+			if (GetParam().Registered)
+				ASSERT_NO_FATAL_FAILURE(Join.registerBlend());
+		}
+
+		std::string timePointString(int second) const
+		{
+			return CPSBASELIB::STD_EXTENTION::StringExtention::timepointToString(timePointOf(second));
+		}
+
+		/// The result of the update with the calls of the function under test only. Other functions of the model
+		/// that share its arguments (Mix -> s) must not decide whether these tests pass.
+		UpdateResult update(const std::string& path, double value, int second)
+		{
+			auto result = Join.Model.updateVariable(path, realPayload(value, second));
+			const auto& topic = GetParam().Topic;
+			result.functionCalls.erase(std::remove_if(result.functionCalls.begin(), result.functionCalls.end(),
+				[&topic](const auto& call) { return call.first != topic; }), result.functionCalls.end());
+			return result;
+		}
+
+		UpdateResult updateFirst(double value, int second) { return update(GetParam().FirstPath, value, second); }
+		UpdateResult updateSecond(double value, int second) { return update(GetParam().SecondPath, value, second); }
+
+		JoinModel Join;
+	};
+
+	TEST_P(FunctionJoinEndToEnd, FirstArgumentAloneDoesNotFire) {
+		const auto result = updateFirst(1.5, 1);
+		EXPECT_FALSE(result.changes.empty());   // the update itself was applied
+		EXPECT_TRUE(result.functionCalls.empty());
+	}
+
+	TEST_P(FunctionJoinEndToEnd, SecondArgumentInALaterUpdateFiresOnceWithBothValues) {
+		ASSERT_TRUE(updateFirst(1.5, 1).functionCalls.empty());
+		const auto result = updateSecond(2.5, 2);
+		ASSERT_EQ(result.functionCalls.size(), 1u);
+		EXPECT_EQ(result.functionCalls[0].first, GetParam().Topic);
+		const auto& payload = result.functionCalls[0].second;
+		EXPECT_DOUBLE_EQ(parameterOf(payload, GetParam().FirstParameter), 1.5);
+		EXPECT_DOUBLE_EQ(parameterOf(payload, GetParam().SecondParameter), 2.5);
+		// The time point is the one of the payload that completed the join, not the one of the first delivery.
+		EXPECT_EQ(timePointOfPayload(payload), timePointString(2));
+		EXPECT_NE(timePointOfPayload(payload), timePointString(1));
+	}
+
+	TEST_P(FunctionJoinEndToEnd, AfterFiringAllArgumentsMustDeliverAgain) {
+		ASSERT_TRUE(updateFirst(1.0, 1).functionCalls.empty());
+		ASSERT_EQ(updateSecond(2.0, 2).functionCalls.size(), 1u);
+
+		// The state was reset: the first argument alone does not fire, neither does it a second time.
+		EXPECT_TRUE(updateFirst(3.0, 3).functionCalls.empty());
+		EXPECT_TRUE(updateFirst(4.0, 4).functionCalls.empty());
+		const auto result = updateSecond(5.0, 5);
+		ASSERT_EQ(result.functionCalls.size(), 1u);
+		EXPECT_EQ(result.functionCalls[0].first, GetParam().Topic);
+		EXPECT_DOUBLE_EQ(parameterOf(result.functionCalls[0].second, GetParam().FirstParameter), 4.0);
+		EXPECT_DOUBLE_EQ(parameterOf(result.functionCalls[0].second, GetParam().SecondParameter), 5.0);
+		EXPECT_EQ(timePointOfPayload(result.functionCalls[0].second), timePointString(5));
+
+		// And the other way round: the second argument alone does not fire after a firing.
+		EXPECT_TRUE(updateSecond(6.0, 6).functionCalls.empty());
+		const auto third = updateFirst(7.0, 7);
+		ASSERT_EQ(third.functionCalls.size(), 1u);
+		EXPECT_DOUBLE_EQ(parameterOf(third.functionCalls[0].second, GetParam().FirstParameter), 7.0);
+		EXPECT_DOUBLE_EQ(parameterOf(third.functionCalls[0].second, GetParam().SecondParameter), 6.0);
+	}
+
+	TEST_P(FunctionJoinEndToEnd, SameArgumentTwiceDoesNotFire) {
+		EXPECT_TRUE(updateFirst(1.0, 1).functionCalls.empty());
+		EXPECT_TRUE(updateFirst(1.0, 2).functionCalls.empty());   // not even with an unchanged value
+		EXPECT_TRUE(updateFirst(2.0, 3).functionCalls.empty());
+		// The function is still waiting for the other argument.
+		EXPECT_EQ(updateSecond(1.0, 4).functionCalls.size(), 1u);
+	}
+
+	// Note for the two restore tests: in the Registered case a restore never reaches the arguments of the function
+	// (they are linked copies and restoring does not propagate), so only the ModelBuilt case can catch a restore
+	// that counts as a delivery. The Registered case shows that the restore leaves the pending state alone.
+	TEST_P(FunctionJoinEndToEnd, RestoreStateDoesNotCountAsDelivery) {
+		// Restore the stored value of the second argument only, before anything was delivered.
+		VariableState stored{GetParam().SecondPath, ValueCodec::encodeReal(9.0)};
+		EXPECT_EQ(Join.Model.restoreState({stored}), 1u);
+		EXPECT_DOUBLE_EQ(static_cast<RealVariable*>(Join.Model.getVariableWithAddress(GetParam().SecondPath))->getValue(), 9.0);
+
+		// The restored value is no delivery: the first argument alone does not complete the join.
+		EXPECT_TRUE(updateFirst(1.0, 1).functionCalls.empty());
+		// A real delivery of the second one does, and the payload carries it instead of the restored value.
+		const auto result = updateSecond(3.0, 2);
+		ASSERT_EQ(result.functionCalls.size(), 1u);
+		EXPECT_DOUBLE_EQ(parameterOf(result.functionCalls[0].second, GetParam().FirstParameter), 1.0);
+		EXPECT_DOUBLE_EQ(parameterOf(result.functionCalls[0].second, GetParam().SecondParameter), 3.0);
+	}
+
+	TEST_P(FunctionJoinEndToEnd, RestoreStateKeepsAPendingDelivery) {
+		ASSERT_TRUE(updateFirst(1.0, 1).functionCalls.empty());
+		// Restore the complete state of the model, including the first argument.
+		auto state = Join.Model.snapshotState();
+		for (auto& entry : state)
+			if (entry.path == GetParam().FirstPath)
+				entry.value = ValueCodec::encodeReal(8.0);
+		EXPECT_GE(Join.Model.restoreState(state), 1u);
+
+		// The delivery of the first argument from before the restore is still pending, the second one completes the join.
+		const auto result = updateSecond(2.0, 2);
+		ASSERT_EQ(result.functionCalls.size(), 1u);
+		EXPECT_EQ(result.functionCalls[0].first, GetParam().Topic);
+		EXPECT_DOUBLE_EQ(parameterOf(result.functionCalls[0].second, GetParam().SecondParameter), 2.0);
+	}
+
+	INSTANTIATE_TEST_SUITE_P(Functions, FunctionJoinEndToEnd, ::testing::Values(
+		JoinCase{"ModelBuilt", false, "Plant/m/a", "Plant/m/b", "a", "b", "Plant/m/r/Mix"},
+		JoinCase{"Registered", true, "Plant/m/u", "Plant/m/v", "p", "q", "Plant/m/w/Blend"}),
+		[](const ::testing::TestParamInfo<JoinCase>& info) { return info.param.Name; });
+
+	TEST(FunctionJoinEndToEndSingleArgument, FiresOnEveryUpdateOfTheArgument) {
+		JoinModel join;
+		for (int i = 1; i <= 3; ++i) {
+			// The last value is the same as the one before: a delivery counts, whether the value changed or not.
+			const double value = (i == 3) ? 2.0 : static_cast<double>(i);
+			const auto result = join.Model.updateVariable("Plant/m/x", realPayload(value, i));
+			ASSERT_EQ(result.functionCalls.size(), 1u) << "update " << i;
+			EXPECT_EQ(result.functionCalls[0].first, "Plant/m/y/Twice");
+			EXPECT_DOUBLE_EQ(parameterOf(result.functionCalls[0].second, "x"), value);
+			EXPECT_EQ(timePointOfPayload(result.functionCalls[0].second),
+			          CPSBASELIB::STD_EXTENTION::StringExtention::timepointToString(timePointOf(i)));
+		}
+	}
+
+	TEST(FunctionJoinEndToEndSingleArgument, OtherFunctionsDoNotFire) {
+		// The updates of the arguments of Mix are no deliveries for Twice and vice versa.
+		JoinModel join;
+		EXPECT_TRUE(join.Model.updateVariable("Plant/m/a", realPayload(1.0, 1)).functionCalls.empty());
+		const auto twice = join.Model.updateVariable("Plant/m/x", realPayload(1.0, 2));
+		ASSERT_EQ(twice.functionCalls.size(), 1u);
+		EXPECT_EQ(twice.functionCalls[0].first, "Plant/m/y/Twice");
+		EXPECT_TRUE(join.Model.updateVariable("Plant/m/a", realPayload(2.0, 3)).functionCalls.empty());
+	}
+
+	/**
+	 * Component::instantiate copies a measurable that has a function invocation and rebinds the invocation to the
+	 * variables of the instance, so Mix(a, b) -> s fires for Plant/m/a and Plant/m/b like Mix(a, b) -> r.
+	 */
+	TEST(FunctionJoinEndToEndInstance, MeasurableReturnFiresForTheArgumentsOfTheInstance) {
+		JoinModel join;
+		EXPECT_TRUE(join.Model.updateVariable("Plant/m/a", realPayload(1.0, 1)).functionCalls.empty());
+		const auto result = join.Model.updateVariable("Plant/m/b", realPayload(2.0, 2));
+		ASSERT_EQ(result.functionCalls.size(), 2u);   // Mix -> r and Mix -> s
+		std::set<std::string> topics;
+		for (const auto& call : result.functionCalls)
+		{
+			topics.insert(call.first);
+			EXPECT_DOUBLE_EQ(parameterOf(call.second, "a"), 1.0);
+			EXPECT_DOUBLE_EQ(parameterOf(call.second, "b"), 2.0);
+		}
+		EXPECT_EQ(topics, (std::set<std::string>{"Plant/m/r/Mix", "Plant/m/s/Mix"}));
+	}
+
+	TEST(FunctionJoinEndToEndRegistration, SeedValuesAreNoDelivery) {
+		JoinModel join;
+		// Delivered before the registration: the new argument is seeded with it (setStateValue) but it is no delivery.
+		ASSERT_TRUE(join.Model.updateVariable("Plant/m/u", realPayload(4.0, 1)).functionCalls.empty());
+		ASSERT_NO_FATAL_FAILURE(join.registerBlend());
+		const auto second = join.Model.updateVariable("Plant/m/v", realPayload(5.0, 2));
+		EXPECT_TRUE(second.functionCalls.empty());
+		const auto first = join.Model.updateVariable("Plant/m/u", realPayload(6.0, 3));
+		ASSERT_EQ(first.functionCalls.size(), 1u);
+		EXPECT_DOUBLE_EQ(parameterOf(first.functionCalls[0].second, "p"), 6.0);
+		EXPECT_DOUBLE_EQ(parameterOf(first.functionCalls[0].second, "q"), 5.0);
 	}
 }

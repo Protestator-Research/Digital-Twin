@@ -26,7 +26,7 @@ namespace DigitalTwin::Model
 
         std::vector<IVariable*> getParameters() const;
         /**
-         * Appends the next actual argument. A non-null argument registers this function as triggered by it.
+         * Appends the next actual argument. A non-null argument registers this function as a receiver of its deliveries.
          */
         void appendParameter(IVariable* variable);
         /**
@@ -40,10 +40,11 @@ namespace DigitalTwin::Model
         IVariable* getReturnVariable() const;
         void setReturnVariable(IVariable* variable);
         /**
-         * Called by an argument when its value changed. Reports the function to the observer of the return
-         * variable; without return variable or observer nothing happens.
+         * Called by an argument when its value changed (the argument delivers a value). Reports the delivery to the
+         * observer of the return variable, which decides whether the function fires; without return variable or
+         * observer nothing happens.
          */
-        void trigger();
+        void trigger(IVariable& argument);
         /**
          * Creates an invocation: copies the formal parameter names and the return variable. The Parameters of the
          * invocation are empty and must be filled with the actual arguments, in order.

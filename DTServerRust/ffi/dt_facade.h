@@ -18,6 +18,7 @@ namespace dtrs {
     // Defined by the cxx bridge in src/twin/ffi.rs (the generated header is included by dt_facade.cpp).
     struct CallResult;
     struct TwinLoad;
+    struct TwinConnect;
     struct FunctionRegistration;
     struct VariableUpdate;
     struct TwinElement;
@@ -50,8 +51,44 @@ namespace dtrs {
     // load is written. If the registration fails the twin is loaded without history and registered again later.
     TwinLoad facade_load_twin(rust::Str project_id, rust::Str twin_id) noexcept;
 
+    // Mode of facade_connect_twin.
+    constexpr int32_t CONNECT_MODE_AUTO = 0;         // republish if loaded and the commit is unchanged, else load
+    constexpr int32_t CONNECT_MODE_RELOAD = 1;       // load again whatever is loaded (facade_load_twin)
+    constexpr int32_t CONNECT_MODE_REPUBLISH = 2;    // republish if loaded, no request to the server, never loads
+    // TwinConnect::status.
+    constexpr int32_t CONNECT_LOADED = 0;               // the twin was loaded now (like facade_load_twin)
+    constexpr int32_t CONNECT_REPUBLISHED = 1;          // it was loaded already; the elements are its current state
+    constexpr int32_t CONNECT_REPUBLISHED_UNCHECKED = 2;  // like 1, but the commit could not be checked (see message)
+    constexpr int32_t CONNECT_NOT_LOADED = 3;           // CONNECT_MODE_REPUBLISH only: no model is loaded; nothing was done
+
+    // One call that decides and answers for a connectToTwin request. Where a model of the twin is loaded (and not
+    // retired), the decision and the read of the values happen under the load mutex of the twin and the model mutex:
+    //  - CONNECT_MODE_AUTO: the twin entity is looked up on the server (as facade_load_twin does). If the listing
+    //    works but has no such twin: CODE_NOT_FOUND, nothing is changed. If the twin still references the commit the
+    //    model was built from, the model is NOT replaced: the result is its current state (name and, in `elements`,
+    //    getElementValueEntities() read now: every variable, <variable>/return, the function payloads, also what
+    //    registerFunction added). The payloads carry the time of this call ("state as of now"; the entities take it
+    //    when they are created). The history store, the checkpoints and everything else of the model are untouched.
+    //    If the commit differs, or nothing is loaded, it loads like facade_load_twin (status CONNECT_LOADED). If the
+    //    lookup fails, the state is returned with status CONNECT_REPUBLISHED_UNCHECKED and the reason in `message`,
+    //    except for HTTP 401: that is CODE_UNAUTHORIZED, so the caller can log in again and retry.
+    //  - CONNECT_MODE_REPUBLISH: reads the current state of a loaded model; makes NO request to the server and never
+    //    loads. Without a (non-retired) model the status is CONNECT_NOT_LOADED and nothing else is returned.
+    //  - CONNECT_MODE_RELOAD: facade_load_twin.
+    // On an error (code != CODE_OK) no elements are returned.
+    TwinConnect facade_connect_twin(rust::Str project_id, rust::Str twin_id, int32_t mode) noexcept;
+
     // Test/diagnostic support only (no server, no session): the getJson() of one value entity per type.
     rust::Vec<TwinElement> facade_sample_initial_values() noexcept;
+
+    // Test/diagnostic support only (no server, no model): what facade_update_variable makes of the changes of an
+    // update (the derived values), run over a hand-built UpdateResult. Its changes are one addressed variable
+    // (derived == false, path "addressed", never part of the result) and derived ones: real, integer, integer_text
+    // (an integer stored as text), integer_large (beyond int: no payload), boolean, complex, rational,
+    // rational_negative, string, string_invalid_utf8, string_fraction ("1/2"), string_fraction_zero ("5/0").
+    // The time_point of the payloads is trigger_ms (Unix milliseconds, UTC) if it is > 0, else the UpdateResult has
+    // no time_point and arrival_ms is used.
+    rust::Vec<TwinElement> facade_sample_derived_payloads(int64_t arrival_ms, int64_t trigger_ms) noexcept;
 
     // Hands a registerFunction payload to the model of the twin and returns the delta: the elements that the
     // registration newly created, as DigitalTwinModel::registerFunction reports them (path relative to the twin
@@ -66,11 +103,20 @@ namespace dtrs {
     // Gibt ein Variablen-Update (topic path relativ zum Twin-Namen) an das Modell des Twins.
     // received_at_ms: Unix time in milliseconds (UTC) at which the broker accepted the message; it is the
     // received_at of the history rows. 0 or less means "now".
-    // Returns the functions this update triggered (UpdateResult::functionCalls) as elements: path relative to the
-    // twin name (<variablePath>/<functionName>), initial_json = the function payload. On an error (code != CODE_OK)
-    // no elements are returned.
+    // Returns two lists; on an error (code != CODE_OK) both are empty.
+    //  - derived: the variables the model changed besides the addressed one (UpdateResult::changes with
+    //    derived == true; also the other paths of the addressed variable if it is reachable under several), as
+    //    elements: path = variable path relative to the twin name, initial_json = a value payload with the time_point
+    //    of the triggering payload (the arrival time if it has none). A value that cannot be put in a payload is left
+    //    out. The addressed variable itself is not part of it.
+    //  - function_calls: the functions that fired in this update (UpdateResult::functionCalls) as elements: path
+    //    relative to the twin name (<variablePath>/<functionName>), initial_json = the function payload. A function
+    //    fires only when every one of its arguments has delivered a new value since its last firing (the deliveries
+    //    may come from several updates); a change of one argument returns no function call as long as the other
+    //    arguments have not delivered since the last firing.
+    // derive: build the derived list at all; false = it stays empty (the server does not publish derived values).
     VariableUpdate facade_update_variable(rust::Str twin_id, rust::Str path, rust::Str payload_json,
-                                          int64_t received_at_ms) noexcept;
+                                          int64_t received_at_ms, bool derive) noexcept;
 
     // Creates the history store, once (a second call is an error), and the housekeeping thread. Never fails
     // because the database is down: the store connects in the background. 0 in queue_capacity, batch_size or

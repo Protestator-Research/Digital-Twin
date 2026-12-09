@@ -77,6 +77,40 @@ pub struct TwinInfo {
     pub elements: Vec<TwinElement>,
 }
 
+/// How [`TwinBackend::connect_twin`] treats a twin whose model is already loaded.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConnectMode {
+    /// Return the current state if the twin still references the commit the model was built from; otherwise load.
+    Auto,
+    /// Load again whatever is loaded (the behaviour of [`TwinBackend::load_twin`]).
+    Reload,
+    /// Return the current state if a model is loaded. Makes no request to the server and never loads: without a
+    /// model the outcome is [`ConnectOutcome::NotLoaded`].
+    Republish,
+}
+
+/// What a [`TwinBackend::connect_twin`] call did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ConnectOutcome {
+    /// The twin was loaded now; the elements are the initial values.
+    Loaded,
+    /// A model was loaded already and the commit is unchanged; the elements are its current values.
+    Republished,
+    /// A model was loaded already; the check of the commit failed (the reason) and the model was kept. The elements
+    /// are its current values.
+    RepublishedUnchecked(String),
+    /// [`ConnectMode::Republish`] found no model (released or replaced meanwhile); nothing was done, the elements are
+    /// empty.
+    NotLoaded,
+}
+
+/// Result of [`TwinBackend::connect_twin`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TwinConnection {
+    pub info: TwinInfo,
+    pub outcome: ConnectOutcome,
+}
+
 /// Settings of the history store of the backend (`run.history.*`).
 #[derive(Clone, PartialEq, Eq)]
 pub struct StoreSettings {
@@ -148,6 +182,19 @@ pub struct StoreStats {
     pub checkpoints: u64,
 }
 
+/// What a client update of a variable caused in the model, see [`TwinBackend::update_variable`].
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct UpdateOutcome {
+    /// The variables the model changed besides the addressed one (linked variables, and the other paths of the
+    /// addressed variable if it is reachable under several). `path` is the variable path relative to the twin name
+    /// (not necessarily a topic of the interface, see [`TwinBackend::update_variable`]), `initial_json` a value
+    /// payload that carries the `time_point` of the triggering payload.
+    pub derived: Vec<TwinElement>,
+    /// The functions the update triggered: `path` is `<variablePath>/<functionName>`, `initial_json` the function
+    /// payload.
+    pub function_calls: Vec<TwinElement>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum BackendError {
     /// No real backend is linked into this binary (built without the `ffi` feature).
@@ -157,6 +204,10 @@ pub enum BackendError {
     /// and retries once.
     #[error("{0}")]
     Unauthorized(String),
+    /// [`TwinBackend::connect_twin`] only: the project has no twin with this id (the listing worked). Nothing was
+    /// changed.
+    #[error("{0}")]
+    NotFound(String),
     /// The backend reported an error (HTTP error, parse error, unknown twin, ...). Never contains secrets.
     #[error("{0}")]
     Failed(String),
@@ -174,6 +225,20 @@ pub trait TwinBackend: Send + Sync + 'static {
     /// Loading a twin that is already loaded replaces the old model.
     fn load_twin(&self, project_id: Uuid, twin_id: Uuid) -> Result<TwinInfo, BackendError>;
 
+    /// Answers a `connectToTwin` request with one call, so that the decision "is the twin loaded" and the values come
+    /// from one place. See [`ConnectMode`]. If a model of the twin is loaded and its commit is unchanged, nothing is
+    /// loaded: the result is the current state of the model (every variable, `<variable>/return`, function payloads,
+    /// including what [`TwinBackend::register_function`] added), with payloads that carry the time of the call, and
+    /// the model, the history and everything else stay as they are. Otherwise (or with [`ConnectMode::Reload`]) it
+    /// does what [`TwinBackend::load_twin`] does; a project listing without the twin is `NotFound`. A refused session is `Unauthorized`, for a load as well as for the
+    /// check of the commit; any other failure of the check keeps the model ([`ConnectOutcome::RepublishedUnchecked`]).
+    fn connect_twin(
+        &self,
+        project_id: Uuid,
+        twin_id: Uuid,
+        mode: ConnectMode,
+    ) -> Result<TwinConnection, BackendError>;
+
     /// Hands a `registerFunction` payload (valid JSON) to the model of the twin. Returns the delta: the elements
     /// the registration newly created (paths relative to the twin name, like [`TwinInfo::elements`]); only
     /// additions, empty if nothing was created. The twin logic publishes them.
@@ -188,16 +253,20 @@ pub trait TwinBackend: Send + Sync + 'static {
 
     /// Hands a client update of the value of a variable (`path` relative to the twin name, valid value payload)
     /// to the model. `received_at_ms` is when the broker accepted the message (Unix time in milliseconds, UTC);
-    /// the history is ordered by it. Returns the function payloads that this update triggered (paths relative to
-    /// the twin name, `<variablePath>/<functionName>`, like [`TwinInfo::elements`]); the twin logic publishes
-    /// them. Empty if the update triggered no function.
+    /// the history is ordered by it. Returns what the update caused ([`UpdateOutcome`]): the other variables the
+    /// model changed as a consequence (their values are not in the client's message, nobody else publishes them)
+    /// and the function payloads that the update triggered (paths relative to the twin name,
+    /// `<variablePath>/<functionName>`, like [`TwinInfo::elements`]). The twin logic publishes both. Both lists are
+    /// empty if the update had no consequences. With `derive == false` the backend does not build the derived
+    /// values (`UpdateOutcome::derived` is empty).
     fn update_variable(
         &self,
         twin_id: Uuid,
         path: &str,
         payload_json: &str,
         received_at_ms: i64,
-    ) -> Result<Vec<TwinElement>, BackendError>;
+        derive: bool,
+    ) -> Result<UpdateOutcome, BackendError>;
 
     /// Creates the history store and its housekeeping thread. Can be done once: a second call is an error.
     /// Twins loaded before the call are not recorded. It does not touch the database and does not fail because
@@ -226,6 +295,15 @@ impl TwinBackend for UnavailableBackend {
         Err(BackendError::NotAvailable)
     }
 
+    fn connect_twin(
+        &self,
+        _: Uuid,
+        _: Uuid,
+        _: ConnectMode,
+    ) -> Result<TwinConnection, BackendError> {
+        Err(BackendError::NotAvailable)
+    }
+
     fn register_function(&self, _: Uuid, _: &str) -> Result<Vec<TwinElement>, BackendError> {
         Err(BackendError::NotAvailable)
     }
@@ -240,7 +318,8 @@ impl TwinBackend for UnavailableBackend {
         _: &str,
         _: &str,
         _: i64,
-    ) -> Result<Vec<TwinElement>, BackendError> {
+        _: bool,
+    ) -> Result<UpdateOutcome, BackendError> {
         Err(BackendError::NotAvailable)
     }
 
@@ -276,12 +355,16 @@ mod tests {
             Err(BackendError::NotAvailable)
         );
         assert_eq!(
+            b.connect_twin(Uuid::nil(), Uuid::nil(), ConnectMode::Auto),
+            Err(BackendError::NotAvailable)
+        );
+        assert_eq!(
             b.register_function(Uuid::nil(), "{}"),
             Err(BackendError::NotAvailable)
         );
         assert_eq!(b.release_twin(Uuid::nil()), Err(BackendError::NotAvailable));
         assert_eq!(
-            b.update_variable(Uuid::nil(), "a", "{}", 0),
+            b.update_variable(Uuid::nil(), "a", "{}", 0, true),
             Err(BackendError::NotAvailable)
         );
         let settings = StoreSettings::from(

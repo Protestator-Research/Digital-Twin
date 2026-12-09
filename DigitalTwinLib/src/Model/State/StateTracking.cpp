@@ -67,9 +67,31 @@ namespace DigitalTwin::Model {
 			Changed.push_back(&variable);
 	}
 
-	void StateTracking::functionTriggered(Function& function)
+	void StateTracking::functionTriggered(Function& function, IVariable& argument)
 	{
-		if (Recording && std::find(Triggered.begin(), Triggered.end(), &function) == Triggered.end())
+		if (!Recording)
+			return;
+		std::set<const IVariable*> required;
+		for (const auto parameter : function.getParameters())
+		{
+			if (parameter == nullptr)
+			{
+				Delivered.erase(&function);
+				return;   // an unresolved argument can never deliver
+			}
+			required.insert(parameter);
+		}
+		if (required.count(&argument) == 0)
+			return;   // not an argument of this function
+		auto& delivered = Delivered[&function];
+		delivered.insert(&argument);
+		for (const auto parameter : required)
+			if (delivered.count(parameter) == 0)
+				return;   // still waiting for other arguments
+		// Complete: the next round needs all arguments again. This holds for every firing, also for one that
+		// collectTriggeredFunctions() leaves out afterwards (replaced invocation, no function topic): it is consumed.
+		delivered.clear();
+		if (std::find(Triggered.begin(), Triggered.end(), &function) == Triggered.end())
 			Triggered.push_back(&function);
 	}
 

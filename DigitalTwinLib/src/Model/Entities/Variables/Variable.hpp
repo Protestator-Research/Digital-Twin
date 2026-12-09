@@ -30,10 +30,12 @@ namespace DigitalTwin::Model {
         virtual void variableChanged(IVariable& variable) = 0;
 
         /**
-         * Called when a function that has this variable as return variable is triggered, that is when one of its
-         * arguments changed its value. The default does nothing. The observer must not change the function.
+         * Called when an argument of a function that has this variable as return variable delivered a value, that is
+         * when the argument changed its value. This is a delivery, not yet a firing: whether the function is
+         * complete (every argument has delivered) is up to the observer. The default does nothing. The observer
+         * must not change the function.
          */
-        virtual void functionTriggered(Function& /*function*/) {}
+        virtual void functionTriggered(Function& /*function*/, IVariable& /*argument*/) {}
     };
 
     class CPPDIGITALTWINLIB_EXPORT IVariable : public IDigitalTwinElement {
@@ -52,8 +54,8 @@ namespace DigitalTwin::Model {
         }
 
         /**
-         * Registers a function that is triggered whenever the value of this variable changes (the variable is an
-         * argument of it). nullptr and functions that are already registered are ignored. Not owned.
+         * Registers a function that receives a delivery whenever the value of this variable changes (the variable is
+         * an argument of it). nullptr and functions that are already registered are ignored. Not owned.
          */
         void addTriggeredFunction(Function* function)
         {
@@ -113,7 +115,7 @@ namespace DigitalTwin::Model {
         virtual void updateLinkedVariables() = 0;
 
         /**
-         * Reports the new value to the observer and triggers every function that has this variable as argument.
+         * Reports the new value to the observer and reports a delivery to every function that has this variable as argument.
          * To be called by every function that sets the value.
          */
         void notifyChanged()
@@ -121,7 +123,7 @@ namespace DigitalTwin::Model {
             if (Observer)
                 Observer->variableChanged(*this);
             for (const auto function : TriggeredFunctions)
-                function->trigger();
+                function->trigger(*this);
         }
 
         std::vector<IVariable*> LinkedVariables;

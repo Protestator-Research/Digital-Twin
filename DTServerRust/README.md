@@ -290,6 +290,8 @@ Rules and limits:
 | `DT_MQTT_SESSION_DATABASE_URL` | server | PostgreSQL URL of the MQTT sessions (beats the file; not set: sessions only in memory, there is no fallback to the history URL); may contain a password, never logged |
 | `DT_API_LISTEN` | server | listen address of the REST API, e.g. `127.0.0.1:8080` (beats the file); empty = disabled |
 | `DT_API_DATABASE_URL` | server | PostgreSQL URL of the REST API (beats the file, default the history URL); may contain a password, never logged |
+| `DT_TWIN_RELOAD_ON_CONNECT` | server | `true` / `false`: load a twin again on every `connectToTwin` (beats the file, see "Twin settings") |
+| `DT_TWIN_PUBLISH_DERIVED_VALUES` | server | `true` / `false`: publish the derived values of client updates (beats the file, see "Twin settings") |
 | `DT_API_BEHIND_PROXY` | server | `true` / `false`: take the client address of the API from the last `X-Forwarded-For` entry (beats the file) |
 | `RUST_LOG` | server | log level, default `info` |
 | `DT_CPP_BUILD_DIR` | build, `ffi` | CMake build directory of the C++ project (required for `--features ffi`) |
@@ -346,13 +348,46 @@ Rules and limits:
 
 ## Twin logic (`src/twin/`)
 
-`TwinBackend` (`backend.rs`) is the interface to the model library: `login`, `load_twin`, `register_function`,
+`TwinBackend` (`backend.rs`) is the interface to the model library: `login`, `load_twin`, `connect_twin` (one call that
+decides and answers a `connectToTwin`, see below), `register_function`,
 `release_twin`, `update_variable` (with the arrival time) and the history store of the core (`configure_store`,
 `store_stats`, `shutdown_store`). `TwinService` implements everything on top of it:
 
 - subscribes to `connectToTwin` on the hub; each valid payload starts a download on a pool of 4 (a semaphore, the
   calls run in `spawn_blocking`); at most one download per twin id (a repeated request while one is queued or
   running is skipped and logged, like `DownloadsInProgress`); at most 64 distinct twins may be pending;
+- **A `connectToTwin` for a twin that is loaded already does not load it again.** The server publishes the current
+  state of the twin instead. This is done in two steps with the backend call `connect_twin` (`facade_connect_twin`),
+  and **no gate is held during a request to the SysML server or a load**: step 1 (mode `Auto`) decides, without the
+  gate, so the forwarders of the twin keep applying updates meanwhile (also during a slow check, a login, or the
+  download after a commit change, which still go to the old model). Step 2 (mode `Republish`, which makes no request
+  and never loads) takes the per-twin gate, reads the values and publishes them. The facade decides whether a model
+  is loaded under the per-twin load mutex, and reads its values under the model mutex. If a model is loaded
+  and the twin still references the commit the model was built from, the result is the current value of every element
+  of the model (`getElementValueEntities()`: variables, `<variable>/return`, function payloads, including what
+  `registerFunction` created at run time), published on the same topics as after a load, followed by the empty
+  registration request on `<TwinName>/registerFunction` (the "interface complete" marker; it is no registration: the
+  C++ client and the server ignore a request without a qualified name). The model, the history store registration,
+  the forwarders, the set of forwardable paths and the state of the forwarders stay as they are; no checkpoint is
+  written and nothing is released. The `time_point` of these payloads is the time of the call: the value entities
+  take the current time when they are created, so this is "the state as of now" and not the time of the last
+  change. The commit is checked with the same listing of the twins of the project that a load uses: if the commit
+  differs, the twin is loaded again exactly as before (counted in `loaded`; if that load fails, the old model is
+  kept and published like for a failed check). If the listing works but has
+  no such twin (a wrong project id, a deleted twin), the request fails: nothing is published, the loaded model is left
+  alone (counted in `failed`). If the check fails (server not reachable, or the session is refused again after the
+  usual single login), the model is kept, its current state is published and a warning is logged (counted in
+  `republished_unchecked`; a successful check in `republished`; each request is counted once). Step 2 cannot
+  interleave with an update that a forwarder is applying. If a forwarder's backend call holds the gate longer than
+  the reload timeout, the republication is skipped with a warning (`republish_skipped`; the gate is never retired
+  here, because the forwarders stay). If the model has disappeared between the two steps (released or replaced by
+  something else), the twin is loaded. The time at which the interface was published (after a load, after a
+  republication) is shared with the variable forwarder: a client value that was accepted before it and is applied
+  after it is published again like in "Order on a topic" below, so subscribers do not stay on the older republished
+  value (this also covers the publication after a load). `run.twin.reload_on_connect = true` restores the old
+  behaviour: every `connectToTwin` loads again. A twin is therefore loaded again only when its commit changed, the
+  setting is on, or the server restarted. The other rules of the requests are unchanged (one request per twin at a
+  time, the pool, the pending limit, malformed payloads ignored);
 - after the load it publishes, through the hub, the typed initial value of the backend (`ValueEntity::getJson()`,
   `{"time_point": ..., "value": ...}`, not the C++ placeholder) on `<TwinName>/<element>` for every variable (a value
   that is not a valid payload is skipped and counted, like an invalid path) and the empty
@@ -366,15 +401,70 @@ Rules and limits:
   paths that are no function payload to the set of variables that client writes are forwarded to, without a reload.
   A failed registration publishes nothing. The set belongs to the load: a reload replaces it. Removing topics is not
   supported;
-- `update_variable` returns the function payloads that the update triggered (path `<variablePath>/<functionName>`
-  relative to the twin name, JSON of the payload). The server publishes them with the same checks as the delta of a
-  registration (`publish_elements`), with `Origin::Server`. A function topic is therefore published again, with the
-  current parameter values and the `time_point` of the triggering value, whenever one of the arguments of the function
-  changes. Each update publishes the payload of every function it triggered, under every topic of that function (so one
-  update can produce several payloads; no batching across updates). The forwarder keeps the per-twin gate until the
-  payloads are published, so a reload cannot be overtaken by them. Function
-  paths are no forwardable variables, so these publications never come back as updates. A failed update publishes
-  nothing;
+- `update_variable` returns an `UpdateOutcome` with two lists: the derived values and the function payloads. The
+  derived values are the variables the model changed as a consequence of the client's value (linked variables, and the
+  other paths of the addressed variable if the model reaches it under several; `UpdateResult::changes` with
+  `derived == true`), each as a value payload `{"time_point": ..., "value": ...}`. The addressed variable itself is
+  not part of it: the client's own message already carries it. The `time_point` is the one of the client's payload,
+  or the arrival time if the model has none. A client that knows the twin only from MQTT would otherwise never see
+  these values. The server publishes them first, on the topic under which the variable is listed in the published
+  interface: `<TwinName>/<variablePath>`, or `<TwinName>/<variablePath>/return` for a variable that has a function
+  attached (after a function was registered at run time, the derived values of that variable go to `<v>/return`; the
+  plain topic `<v>` no longer receives them). A derived value is skipped, counted in `derived_skipped` (and not in
+  `elements_skipped`) and logged once per update at debug level if its variable is not listed, or if the value is no
+  valid payload; `derived_published` counts the others. One such case is a String that looks like a fraction with the
+  denominator 0 (`"5/0"`): `classify` rejects it, so it is not published. Nothing is retained: only subscribers that
+  are connected at that moment see derived values, like every other value;
+- **Order on a topic.** The broker delivers a client message to its subscribers as soon as it accepts it, but the
+  derived values of an earlier update only after the backend has processed that update. With two linked variables,
+  a client message on `y` that arrives while the update of `x` is still running could therefore be followed by the
+  stale derived `y` of that update. To prevent it the forwarder remembers, per topic, the server time (Unix
+  milliseconds) at which it last published anything there: a derived value or a correction (the correction counts, so
+  a later client value that overtakes it is corrected as well). If a client update on topic `T` was applied and
+  that time is not before the arrival time of the client message (`>=`, because of the millisecond resolution), the
+  client's payload is published once more on `T` with `Origin::Server`, before the derived values and function payloads of
+  this update, and counted in `derived_echoes`. In the normal case nothing is published for the addressed
+  variable. The map belongs to the load. With `publish_derived_values` off there are no derived publications, so
+  there are no corrections for them. The publication of the interface (after a load, after a republication) counts as a publication on
+  every topic, and the comparison is made when the forwarder holds the gate; with `publish_derived_values` off a
+  correction can still happen after a load or a republication (the code corrects regardless of that setting). The rule compares publication times at the hub; it holds only under these conditions, and its limits are:
+  - it relies on the clock of the server: a step backwards between the acceptance of a client message and a later
+    publication can make the correction miss;
+  - a client message that is dropped from the forwarder's queue or rejected by the model is not corrected (as before);
+  - subscribers see the older value briefly between the stale and the corrected message;
+  - after a run-time registration a client write on `<v>` is not mirrored to `<v>/return`, so a subscriber that only
+    watches `<v>/return` does not see it, and the correction cannot repair an overtaking between those two topics;
+  - with mixed QoS a subscriber can receive a QoS 0 client value before an earlier QoS 1 server value that was
+    waiting in its queue; the rule does not see this;
+  - the correction republishes the client's payload, which is not necessarily the model's value when the model
+    ignored the update without an error (an unknown variable type, a number the model converted);
+  - the Qt client (`DTClient`) also receives the corrections and records them again, like derived values;
+- setting `run.twin.publish_derived_values` to `false` switches the derived values off: the backend is told not to build
+  them (`derive == false`, nothing is built under the model mutex), and the server publishes nothing but the function
+  payloads, as before. **The default `true` changes what existing subscribers receive:** a device that subscribes to a
+  linked variable now gets its derived values, and the Qt client (`DTClient`), which computes derived values with
+  its own copy of the model, records such values twice in its history. Set the key to `false` for deployments that
+  must keep the old behaviour;
+- String variables: the model now reads the JSON payload of a String variable as a payload (`StringValueEntity::fromJson`)
+  and stores the string itself. Before, the whole JSON text was stored and the `time_point` was the current time. A number
+  or boolean sent to a String variable is now rejected like other type mismatches. History rows written before the fix
+  hold the JSON text for String variables;
+- after the derived values the server publishes the function payloads that the update triggered (path
+  `<variablePath>/<functionName>` relative to the twin name, JSON of the payload), with the same checks as the delta of
+  a registration (`publish_elements`) and with `Origin::Server`. A function topic is therefore published again, with the
+  current parameter values and the `time_point` of the triggering value, whenever the function fires: when every one of
+  its arguments has delivered a new value since its last firing (join per round; the deliveries may come from several
+  updates, repeated deliveries of one argument within a round count once, and after the firing all arguments are awaited
+  again). A change of one argument publishes nothing as long as the other arguments have not delivered since the last
+  firing; a function with an unresolved argument never fires. Each update publishes the payload of every function it triggered, under every topic of that function (so one
+  update can produce several payloads; no batching across updates). The forwarder keeps the per-twin gate until
+  everything of the update is published, so a reload cannot be overtaken by it. Nothing the server publishes on
+  its own comes back as an update: the variable forwarder ignores every message of origin `Origin::Server`, which
+  covers the derived values (their topics are forwardable) as well as the function payloads (whose paths are no
+  forwardable variables). The variable forwarder additionally subscribes with `Hub::subscribe_clients`: messages of
+  origin `Origin::Server` are not even offered to it, so the many publications of the server do not take room in its
+  bounded channel. The registration forwarder keeps a plain subscription, because it counts the server's own
+  (single) request on `registerFunction`. A failed update publishes nothing;
 - errors of the backend are logged and counted, never fatal; malformed `connectToTwin` payloads are ignored;
 - a download refused as unauthorized (HTTP 401 / not logged in) logs in again and is retried once;
 - a twin name that is empty, contains `+`, `#`, `/` or NUL, or starts with `$`, is rejected before anything is
@@ -393,7 +483,12 @@ The facade returns, per variable, the path and its initial value as JSON (`Digit
 are provisionally Integer 0). A variable with a function invocation (from the SysML model or from a
 registration) is listed as `<variable>/<function>` and `<variable>/return` instead. The delta of a registration
 (`facade_register_function`) has the same element shape, and so have the function payloads that
-`facade_update_variable` returns (`UpdateResult::functionCalls`; no elements on an error).
+`facade_update_variable` returns (`UpdateResult::functionCalls`; no elements on an error). The derived values of
+`facade_update_variable` have the same shape, but their path is the variable path and the JSON is built from the
+value of the change (`ValueCodec`) with the `time_point` of the update (the arrival time if there is none; the addressed variable is left out; one helper does this for `facade_update_variable` and the test support function); an integer beyond the range of C++ `int`
+(which the value entity cannot hold) is left out instead of cut off. The facade does not apply
+`dropAliasChanges` (the filter of the Qt client): every path of a shared variable is a topic of its own, and the
+history records them all.
 The server classifies the type from the payload. The facade keeps its global state in a leaked
 singleton, so a blocking call that is still running when the process exits never races with static destruction.
 
@@ -415,7 +510,20 @@ every change in the C++ sources, rebuild that configuration before `cargo test -
 the facade depends on that change: `cmake --build build --config Release --target DigitalTwinLib DigitalTwinStore`
 (or the whole tree). Rust does not rebuild them; a stale `DigitalTwinStore` is linked as it is.
 `facade_sample_initial_values` is test/diagnostic support (one value entity per type, no server) used by the offline
-C++ `getJson()` <-> `classify` test in `tests/ffi_backend.rs`.
+C++ `getJson()` <-> `classify` test in `tests/ffi_backend.rs`; `facade_sample_derived_payloads` does the same for the
+payloads of derived values. No model with linked variables can be loaded without a Structura server, so there is no
+offline test of a full `update_variable` with derived values.
+
+### Twin settings
+
+| Key (`run.twin.`) | Default | Meaning |
+|---|---|---|
+| `publish_derived_values` | `true` | after a client update, publish the values of the variables the model changed as a consequence (see "Twin logic"); `false`: publish only the function payloads. `true`/`false` or the text forms `yes`, `no`, `on`, `off`, `1`, `0`; env `DT_TWIN_PUBLISH_DERIVED_VALUES` beats the file; there is no command line key |
+| `reload_on_connect` | `false` | `true`: every `connectToTwin` loads the twin again (the old behaviour: the model is replaced, the initial values are published, functions registered at run time are gone). `false`: a twin that is loaded already keeps its model and its current state is published; it is loaded again only if its commit changed (see "Twin logic"). Same text forms as above; env `DT_TWIN_RELOAD_ON_CONNECT` beats the file; there is no command line key |
+
+Effects for clients: with the default, every subscriber of a twin receives the republished values whenever any client
+announces the twin (after a reconnect, too), with the time of the republication as `time_point`; a physical device
+that is subscribed sees them as well, and the Qt client applies them to its model and records them in its history.
 
 ## History and REST API
 
@@ -892,7 +1000,8 @@ counts it (`HubSubscription::dropped()`, `Hub::dropped_total()`); the broker nev
 delivers to all matching client sessions (at QoS 1, lowered to the QoS of the subscription; a session whose client is not connected does not get it) and all matching internal subscribers (there is no no-local for internal
 code, so a subscriber on `#` also sees what the server itself published; such messages have `Origin::Server`, those of
 MQTT clients `Origin::Client`). `received_at_ms` is the time the broker accepted the message (Unix milliseconds, UTC),
-stamped before any queueing; it follows the system clock and is not monotonic.
+stamped before any queueing; it follows the system clock and is not monotonic. `hub.subscribe_clients(filter, capacity)`
+is the same, except that messages of `Origin::Server` are never offered to it (they take no room in its channel).
 
 ## Known remaining deviations and limits
 
@@ -900,8 +1009,14 @@ Phase 3 and 5:
 
 - The facade lives in `DTServerRust/ffi/` and not in `DigitalTwinLib/src/ffi/` (nothing outside `DTServerRust/` may
   change); `IMqttClientService` was not extended with `subscribe`: the subscription lives in Rust.
-- `load_twin` of an already loaded twin replaces its model; the C++ `DigitalTwinManager` would keep the old model
-  and subscribe again (duplicate callbacks).
+- `load_twin` of an already loaded twin replaces its model (the C++ `DigitalTwinManager` would keep the old model and
+  subscribe again, duplicate callbacks). A `connectToTwin` for a loaded twin no longer calls it unless the commit
+  changed or `run.twin.reload_on_connect` is on (see "Twin logic"). The republished values carry the time of the
+  call, not of the last change, and clients get them again on every announcement of the twin. The check of the commit
+  is a request to the SysML server per `connectToTwin`. A commit change is noticed at the next announcement of the
+  twin, not when it happens. Values of the twin that are published between the decision (step 1) and the
+  republication (step 2) are not lost: a client value that is accepted before the republication but applied after it is
+  published again by the correction rule, and the republished values are read after those that were applied.
 - The up to 4 parallel downloads share one `CommunicationService` like in C++. Its thread safety (plan risk 11) has
   not been checked with a sanitizer. The model library leaks the `Component` objects of a model on release (its
   destructor only frees the instance manager); not changed.

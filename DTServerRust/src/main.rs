@@ -229,7 +229,11 @@ async fn run() -> std::process::ExitCode {
         broker.hub(),
         Arc::clone(&backend),
         config.sysml.clone(),
-        TwinOptions::default(),
+        TwinOptions {
+            publish_derived_values: config.twin.publish_derived_values,
+            reload_on_connect: config.twin.reload_on_connect,
+            ..TwinOptions::default()
+        },
     ) {
         Ok(twin) => twin,
         Err(e) => {

@@ -7,6 +7,7 @@
 #include <condition_variable>
 #include <exception>
 #include <iostream>
+#include <limits>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -33,6 +34,7 @@
 #include <MQTT/entities/values/StringValueEntity.h>
 #include <DigitalTwinStore.h>
 #include <Model/DigitalTwinModel.h>
+#include <Model/State/ValueCodec.h>
 #include <Services/IMqttClientService.h>
 #include <entities/DigitalTwin.h>
 #include <sysmlv2/service/online/HttpException.h>
@@ -75,6 +77,8 @@ namespace dtrs {
             std::string TwinIdText;
             std::string TwinName;
             std::string CommitIdText;
+            // The commit the model was built from (always set, unlike CommitIdText); empty if it has none.
+            std::string LoadedCommit;
             std::vector<DigitalTwin::Model::ModelElementInfo> Tree;
 
             // History state, guarded by ModelMutex.
@@ -196,6 +200,87 @@ namespace dtrs {
                 element.initial_json = rust::String();
             }
             return element;
+        }
+
+        // A value entity that carries a given time_point instead of the current time (the entities of the
+        // library set it to "now" and have no setter; the member is protected).
+        template <typename Entity>
+        struct TimedEntity : Entity {
+            template <typename... Args>
+            explicit TimedEntity(Clock::time_point timePoint, Args&&... args) : Entity(std::forward<Args>(args)...) {
+                this->Timepoint = timePoint;
+            }
+        };
+
+        // The value payload ({"time_point": ..., "value": ...}, the getJson() of the value entity of the type) of a
+        // changed variable, with the given time_point. Empty if the value cannot be put in a payload: an integer
+        // beyond the range of IntegerValueEntity (int) would be cut off, which is worse than not publishing it.
+        std::optional<std::string> valuePayload(const DigitalTwin::Model::VariableValue& value, Clock::time_point timePoint) {
+            using namespace DigitalTwin::Communication;
+            namespace Codec = DigitalTwin::Model::ValueCodec;
+            using DigitalTwin::Model::ValueType;
+            switch (value.type) {
+                case ValueType::Real: {
+                    double v = 0;
+                    if (Codec::decodeReal(value, v))
+                        return TimedEntity<RealValueEntity>(timePoint, Codec::finiteOrZero(v)).getJson();
+                    break;
+                }
+                case ValueType::Integer: {
+                    int64_t v = 0;
+                    if (Codec::decodeInteger(value, v) && v >= std::numeric_limits<int>::min() &&
+                        v <= std::numeric_limits<int>::max())
+                        return TimedEntity<IntegerValueEntity>(timePoint, static_cast<int>(v)).getJson();
+                    break;
+                }
+                case ValueType::Boolean: {
+                    bool v = false;
+                    if (Codec::decodeBoolean(value, v))
+                        return TimedEntity<BooleanValueEntity>(timePoint, v).getJson();
+                    break;
+                }
+                case ValueType::Rational: {
+                    int64_t n = 0, d = 1;
+                    if (Codec::decodeRational(value, n, d) && d != 0)
+                        return TimedEntity<RationalValueEntity>(timePoint, static_cast<long>(n), static_cast<long>(d)).getJson();
+                    break;
+                }
+                case ValueType::Complex: {
+                    double re = 0, im = 0;
+                    if (Codec::decodeComplex(value, re, im))
+                        return TimedEntity<ComplexValueEntity>(timePoint, Codec::finiteOrZero(re), Codec::finiteOrZero(im)).getJson();
+                    break;
+                }
+                case ValueType::String: {
+                    std::string v;
+                    if (Codec::decodeString(value, v))
+                        return TimedEntity<StringValueEntity>(timePoint, std::move(v)).getJson();
+                    break;
+                }
+            }
+            return std::nullopt;
+        }
+
+        // The derived values of an update as (variable path, value payload): every change of the result except the
+        // variable the client addressed (derived == false), with the time_point of the triggering payload, or
+        // `receivedAt` if it has none. A change without a valid payload is left out (and named on stderr).
+        std::vector<std::pair<std::string, std::string>> derivedPayloads(const DigitalTwin::Model::UpdateResult& update,
+                                                                         Clock::time_point receivedAt) {
+            std::vector<std::pair<std::string, std::string>> payloads;
+            const auto timePoint = update.timePoint.value_or(receivedAt);
+            for (const auto& change : update.changes) {
+                if (!change.derived)
+                    continue;
+                try {
+                    if (auto json = valuePayload(change.value, timePoint))
+                        payloads.emplace_back(change.path, std::move(*json));
+                    else
+                        std::cerr << "Derived value of " << change.path << " is not published: no valid payload" << std::endl;
+                } catch (const std::exception& e) {
+                    std::cerr << "Derived value of " << change.path << " is not published: " << e.what() << std::endl;
+                }
+            }
+            return payloads;
         }
 
         // Runs `body` (which returns a CallResult) and turns every exception into an error result.
@@ -483,6 +568,11 @@ namespace dtrs {
             entry->Owner = session;
             entry->Model = std::make_unique<DigitalTwin::Model::DigitalTwinModel>(twin, session->Manager.get());
             const std::string name = entry->Model->digitalTwinName();
+            try {
+                entry->LoadedCommit = boost::uuids::to_string(entry->Model->commitId());
+            } catch (const std::exception&) {
+                entry->LoadedCommit.clear();
+            }
 
             // History: register the twin and its commit; for a commit that was loaded before, the last stored
             // state goes into the model BEFORE the initial values are read, so that Rust publishes the restored
@@ -592,6 +682,130 @@ namespace dtrs {
         }
     }
 
+    // Connect request: republish the state of a twin that is loaded, or load it. See the header.
+    TwinConnect facade_connect_twin(rust::Str project_id, rust::Str twin_id, int32_t mode) noexcept {
+        TwinConnect out{CODE_UNKNOWN_ERROR, rust::String(), rust::String(), rust::Vec<TwinElement>(), CONNECT_LOADED};
+        auto fail = [&out](int32_t code, const std::string& message) {
+            out.code = code;
+            out.message = rust::String::lossy(message);
+            return std::move(out);
+        };
+        auto load = [&]() {
+            auto loaded = facade_load_twin(project_id, twin_id);
+            out.code = loaded.code;
+            out.message = std::move(loaded.message);
+            out.name = std::move(loaded.name);
+            out.elements = std::move(loaded.elements);
+            out.status = CONNECT_LOADED;
+            return std::move(out);
+        };
+        bool keySession = false;
+        try {
+            if (mode == CONNECT_MODE_RELOAD)
+                return load();
+            const auto projectId = parseUuid(project_id);
+            const auto twinId = parseUuid(twin_id);
+
+            std::shared_ptr<ModelEntry> entry;
+            std::shared_ptr<Session> session;
+            {
+                std::lock_guard lock(state.Mutex);
+                const auto it = state.Models.find(twinId);
+                if (it != state.Models.end())
+                    entry = it->second;
+                session = state.Current;
+            }
+            if (!entry) {
+                if (mode == CONNECT_MODE_REPUBLISH) {
+                    out.status = CONNECT_NOT_LOADED;
+                    out.code = CODE_OK;
+                    return std::move(out);
+                }
+                return load();
+            }
+
+            // Does the twin still reference the commit the model was built from? A failing check does not reload:
+            // the current state is published and the reason is passed on.
+            std::string checkFailure;
+            if (mode == CONNECT_MODE_AUTO) {
+                if (!session)
+                    return fail(CODE_NOT_LOGGED_IN, "not logged in to the backend");
+                keySession = session->UsesApplicationKey;
+                try {
+                    std::shared_ptr<SysMLv2::REST::DigitalTwin> twin;
+                    for (const auto& candidate : session->Communication->getAllDigitalTwinsForProjectWithId(projectId))
+                        if (candidate && candidate->getId() == twinId) {
+                            twin = candidate;
+                            break;
+                        }
+                    if (!twin)
+                        return fail(CODE_NOT_FOUND, "the project has no digital twin with this id");
+                    else if (!twin->referencedCommit() || entry->LoadedCommit.empty())
+                        checkFailure = "the commit of the twin is not known";
+                    else if (boost::uuids::to_string(twin->referencedCommit()->getId()) != entry->LoadedCommit)
+                        return load();   // a new commit: load again, as before
+                } catch (const std::exception& e) {
+                    if (codeFor(e) == CODE_UNAUTHORIZED)
+                        return fail(CODE_UNAUTHORIZED, describe(e, keySession));
+                    checkFailure = describe(e, keySession);
+                    if (checkFailure.empty())
+                        checkFailure = "the check of the commit failed";
+                }
+            }
+
+            // The decision "loaded or not" and the read of the values are made under the load mutex of the twin, so
+            // that a concurrent load cannot swap the model meanwhile; a model that was released or replaced
+            // since the lookup is no longer "loaded".
+            std::shared_ptr<std::mutex> loadMutex;
+            {
+                std::lock_guard lock(state.Mutex);
+                auto& slot = state.LoadLocks[twinId];
+                if (!slot)
+                    slot = std::make_shared<std::mutex>();
+                loadMutex = slot;
+            }
+            bool republished = false;
+            {
+                std::lock_guard loadLock(*loadMutex);
+                {
+                    std::lock_guard lock(state.Mutex);
+                    const auto it = state.Models.find(twinId);
+                    entry = it == state.Models.end() ? nullptr : it->second;
+                }
+                if (entry) {
+                    std::lock_guard modelLock(entry->ModelMutex);   // das Modell ist nicht thread-safe
+                    if (!entry->Retired) {
+                        // The current values of the model, as the load reads them (payloads carry the time of this
+                        // call). No checkpoint, nothing else of the entry is touched.
+                        out.name = rust::String::lossy(entry->Model->digitalTwinName());
+                        for (const auto& [path, value] : entry->Model->getElementValueEntities()) {
+                            if (!value)
+                                continue;
+                            out.elements.push_back(toTwinElement(path, *value));
+                        }
+                        republished = true;
+                    }
+                }
+            }
+            if (!republished) {
+                if (mode == CONNECT_MODE_REPUBLISH) {
+                    out.status = CONNECT_NOT_LOADED;
+                    out.code = CODE_OK;
+                    return std::move(out);
+                }
+                return load();
+            }
+            out.status = checkFailure.empty() ? CONNECT_REPUBLISHED : CONNECT_REPUBLISHED_UNCHECKED;
+            out.message = rust::String::lossy(checkFailure);
+            out.code = CODE_OK;
+            return std::move(out);
+        } catch (const std::exception& e) {
+            return fail(codeFor(e), describe(e, keySession));
+        } catch (...) {
+            return fail(CODE_UNKNOWN_ERROR, "unknown C++ exception");
+        }
+    }
+
     // Test/diagnostic support, no Structura server needed: one value entity per type, serialized by the same
     // getJson() the model uses, so the Rust tests can check the C++ -> classify contract offline.
     rust::Vec<TwinElement> facade_sample_initial_values() noexcept {
@@ -613,6 +827,49 @@ namespace dtrs {
             add("positive", PositiveValueEntity(3u));
             add("string", StringValueEntity(std::string("hello")));
             add("string_empty", StringValueEntity(std::string()));
+        } catch (...) {
+            // a partial list makes the offline test fail on its element count
+        }
+        return out;
+    }
+
+    // Test/diagnostic support only (no server, no model): runs derivedPayloads (what facade_update_variable does with
+    // the changes of an update) over a hand-built UpdateResult. See the header.
+    rust::Vec<TwinElement> facade_sample_derived_payloads(int64_t arrival_ms, int64_t trigger_ms) noexcept {
+        rust::Vec<TwinElement> out;
+        try {
+            using DigitalTwin::Model::VariableChange;
+            using DigitalTwin::Model::VariableValue;
+            using DigitalTwin::Model::ValueType;
+            namespace Codec = DigitalTwin::Model::ValueCodec;
+            DigitalTwin::Model::UpdateResult update;
+            if (trigger_ms > 0)
+                update.timePoint = fromMillis(trigger_ms);
+            auto add = [&update](const char* path, VariableValue value, bool derived = true) {
+                update.changes.push_back(VariableChange{path, std::move(value), derived});
+            };
+            VariableValue integerText;
+            integerText.type = ValueType::Integer;
+            integerText.text = "123456";
+            add("addressed", Codec::encodeReal(9.0), false);   // never part of the result
+            add("real", Codec::encodeReal(1.5));
+            add("integer", Codec::encodeInteger(-7));
+            add("integer_text", integerText);   // stored as text, within the range of int
+            add("integer_large", Codec::encodeInteger(int64_t{1} << 40));
+            add("boolean", Codec::encodeBoolean(true));
+            add("complex", Codec::encodeComplex(1.0, -2.5));
+            add("rational", Codec::encodeRational(2, 6));
+            add("rational_negative", Codec::encodeRational(-3, 4));
+            add("string", Codec::encodeString("hello"));
+            add("string_invalid_utf8", Codec::encodeString("bad\xff!"));
+            add("string_fraction", Codec::encodeString("1/2"));
+            add("string_fraction_zero", Codec::encodeString("5/0"));
+            for (const auto& [path, json] : derivedPayloads(update, fromMillis(arrival_ms))) {
+                TwinElement element;
+                element.path = rust::String::lossy(path);
+                element.initial_json = rust::String::lossy(json);
+                out.push_back(std::move(element));
+            }
         } catch (...) {
             // a partial list makes the offline test fail on its element count
         }
@@ -693,12 +950,13 @@ namespace dtrs {
     }
 
     VariableUpdate facade_update_variable(rust::Str twin_id, rust::Str path, rust::Str payload_json,
-                                          int64_t received_at_ms) noexcept {
-        VariableUpdate out{CODE_UNKNOWN_ERROR, rust::String(), rust::Vec<TwinElement>()};
+                                          int64_t received_at_ms, bool derive) noexcept {
+        VariableUpdate out{CODE_UNKNOWN_ERROR, rust::String(), rust::Vec<TwinElement>(), rust::Vec<TwinElement>()};
         auto fail = [&out](int32_t code, const std::string& message) {
             out.code = code;
             out.message = rust::String::lossy(message);
-            out.elements.clear();
+            out.derived.clear();
+            out.function_calls.clear();
             return std::move(out);
         };
         try {
@@ -716,19 +974,36 @@ namespace dtrs {
             const auto receivedAt = fromMillis(received_at_ms);
             const auto store = currentStore();
 
-            std::lock_guard modelLock(entry->ModelMutex);   // das Modell ist nicht thread-safe
-            if (entry->Retired)
-                return fail(CODE_NOT_FOUND, "the model of this digital twin was replaced or released");
-            const auto update = entry->Model->updateVariable(std::string(path), std::string(payload_json));
-            // The change set is queued under the same lock, so the queue order is the order of the updates.
-            if (store)
-                recordHistory(*entry, *store, update, receivedAt);
+            DigitalTwin::Model::UpdateResult update;
+            {
+                std::lock_guard modelLock(entry->ModelMutex);   // das Modell ist nicht thread-safe
+                if (entry->Retired)
+                    return fail(CODE_NOT_FOUND, "the model of this digital twin was replaced or released");
+                update = entry->Model->updateVariable(std::string(path), std::string(payload_json));
+                // The change set is queued under the same lock, so the queue order is the order of the updates.
+                if (store)
+                    recordHistory(*entry, *store, update, receivedAt);
+            }
+            // From here on the model is not touched: the payloads are built without the model mutex.
+            // The variables the model changed besides the addressed one (UpdateResult::changes with derived == true),
+            // as value payloads. The paths are variable paths; the Rust side maps them to the topics of the published
+            // interface. Variables that are reachable under several paths are reported under each of them (not
+            // filtered with dropAliasChanges: every path is a topic of its own, and the history records them all as
+            // well). Not built at all if the server does not publish them.
+            if (derive) {
+                for (auto& [variablePath, json] : derivedPayloads(update, receivedAt)) {
+                    TwinElement element;
+                    element.path = rust::String::lossy(variablePath);
+                    element.initial_json = rust::String::lossy(json);
+                    out.derived.push_back(std::move(element));
+                }
+            }
             // The functions this update triggered (path relative to the twin name, payload JSON).
             for (const auto& [functionPath, json] : update.functionCalls) {
                 TwinElement element;
                 element.path = rust::String::lossy(functionPath);
                 element.initial_json = rust::String::lossy(json);
-                out.elements.push_back(std::move(element));
+                out.function_calls.push_back(std::move(element));
             }
             out.code = CODE_OK;
             return std::move(out);

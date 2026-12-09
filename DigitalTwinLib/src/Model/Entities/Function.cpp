@@ -51,12 +51,12 @@ namespace DigitalTwin
             ReturnValue = variable;
         }
 
-        void Function::trigger()
+        void Function::trigger(IVariable& argument)
         {
             if (ReturnValue == nullptr)
                 return;
             if (const auto observer = ReturnValue->getObserver())
-                observer->functionTriggered(*this);
+                observer->functionTriggered(*this, argument);
         }
 
         Function* Function::invocate()

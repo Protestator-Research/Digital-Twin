@@ -13,11 +13,14 @@
 //!   `<TwinName>/registerFunction`. Payloads of `<TwinName>/registerFunction` are forwarded to the backend.
 //!   The elements a successful registration creates (the delta returned by the backend) are published the same way and
 //!   become forwardable variables, without a reload.
-//! - Function topics (`<TwinName>/<variablePath>/<functionName>`) are published at the load, once after a
-//!   registration and again whenever a client update of a variable triggers a function (an argument of the function
-//!   changed): the backend returns the payloads of the triggered functions and they are published with the current
-//!   parameter values, one payload per update. Function paths are never forwardable, so these publications are not
-//!   handed back to the backend.
+//! - After a client update of a variable the backend returns what the update caused: the values of the other
+//!   variables the model changed (derived values) and the function payloads of the functions it triggered. Both are
+//!   published, in this order. A derived value goes to the topic under which the variable is listed in the interface
+//!   (`<TwinName>/<variablePath>`, or `<TwinName>/<variablePath>/return` for a variable with a function); one that is
+//!   not listed is skipped. `run.twin.publish_derived_values` switches the derived values off. Function topics
+//!   (`<TwinName>/<variablePath>/<functionName>`) are published at the load, once after a registration and again
+//!   whenever an update makes a function fire (every argument delivered a new value since its last firing). Everything is published with [`Origin::Server`],
+//!   which the variable forwarder skips, so none of it is handed back to the backend.
 //!
 //! Login failures: the C++ server lets the exception end `runInstance`. Here the login happens in the
 //! background right after startup; if it fails (or the backend is not available) the error is logged and
@@ -39,23 +42,23 @@ pub mod backend;
 pub mod ffi;
 
 use std::collections::{HashMap, HashSet};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
 
 use thiserror::Error;
-use tokio::sync::{watch, Semaphore};
+use tokio::sync::{watch, OwnedMutexGuard, Semaphore};
 use tokio::task::{JoinHandle, JoinSet};
 use tracing::{debug, error, info, warn};
 use uuid::Uuid;
 
 pub use backend::{
-    BackendError, Credentials, StoreSettings, StoreStats, TwinBackend, TwinElement, TwinInfo,
-    UnavailableBackend,
+    BackendError, ConnectMode, ConnectOutcome, Credentials, StoreSettings, StoreStats, TwinBackend,
+    TwinConnection, TwinElement, TwinInfo, UnavailableBackend, UpdateOutcome,
 };
 
 use crate::config::SysmlConfig;
-use crate::hub::{Hub, HubError, HubSubscription, Message, Origin};
+use crate::hub::{now_unix_ms, Hub, HubError, HubSubscription, Message, Origin};
 use crate::payload::twin::{ConnectToTwin, FunctionRegistrationRequest};
 use crate::payload::values::{classify, Value, ValuePayload};
 use crate::payload::{CONNECT_TO_TWIN, REGISTER_FUNCTION};
@@ -72,6 +75,10 @@ const RELEASE_TIMEOUT: Duration = Duration::from_secs(5);
 pub const SHUTDOWN_TIMEOUT: Duration =
     Duration::from_secs(FORWARDER_DRAIN_TIMEOUT.as_secs() + RELEASE_TIMEOUT.as_secs() + 5);
 
+/// Last topic level of a variable that has a function attached (`DigitalTwinModel::RETURN_TOPIC`): the interface
+/// lists such a variable as `<variable>/return`, not as `<variable>`.
+const RETURN_TOPIC: &str = "return";
+
 /// Number of parallel downloads (the C++ `DownloadPool` has 4 threads).
 pub const DEFAULT_POOL_SIZE: usize = 4;
 
@@ -87,6 +94,11 @@ pub struct TwinOptions {
     /// How long a reload waits for a backend call of the old forwarders of the twin before it goes on (default
     /// 10 s). The new forwarders then use a new gate, so a call that never returns cannot stall them.
     pub reload_gate_timeout: Duration,
+    /// Publish the values of the variables a client update changed in the model (`run.twin.publish_derived_values`).
+    pub publish_derived_values: bool,
+    /// Load the twin again on every `connectToTwin` (`run.twin.reload_on_connect`, default false). Off: a twin that is
+    /// loaded already is not loaded again, its current state is published.
+    pub reload_on_connect: bool,
 }
 
 impl Default for TwinOptions {
@@ -96,6 +108,8 @@ impl Default for TwinOptions {
             max_pending: 64,
             subscription_capacity: 256,
             reload_gate_timeout: Duration::from_secs(10),
+            publish_derived_values: true,
+            reload_on_connect: false,
         }
     }
 }
@@ -132,6 +146,21 @@ pub struct TwinStats {
     /// Elements not published: the path is no valid topic (wildcards, empty levels, NUL) or the initial value is
     /// no valid value payload (including values the C++ side could not serialize).
     pub elements_skipped: AtomicU64,
+    /// Derived values (variables the model changed as a consequence of a client update) published.
+    pub derived_published: AtomicU64,
+    /// Derived values not published: not part of the published interface, or no valid value payload (not counted in
+    /// `elements_skipped`).
+    pub derived_skipped: AtomicU64,
+    /// Republications skipped because a backend call of a forwarder held the gate longer than the reload timeout.
+    pub republish_skipped: AtomicU64,
+    /// Requests for a twin that was loaded already (and still references its commit): its current state was
+    /// published, nothing was loaded.
+    pub republished: AtomicU64,
+    /// Like `republished`, but the check of the commit failed (server not reachable, session refused); the loaded
+    /// model was kept.
+    pub republished_unchecked: AtomicU64,
+    /// Client values published again because a derived value may have overtaken them on the same topic.
+    pub derived_echoes: AtomicU64,
 }
 
 impl TwinStats {
@@ -189,6 +218,10 @@ struct Shared {
     /// `true` when the service is asked to stop: the forwarders then work off what is queued and end.
     stop: watch::Receiver<bool>,
     loaded: Mutex<HashSet<Uuid>>,
+    /// Per twin: when the interface (initial values after a load, the current state after a republication) was last
+    /// published, Unix milliseconds. Set while the gate is held, read by the variable forwarder for the corrections
+    /// (a client value accepted before it and applied after it must be published again).
+    interface_times: Mutex<HashMap<Uuid, Arc<AtomicI64>>>,
 }
 
 /// Removes the twin from the in-progress set when dropped (also on panic or abort).
@@ -237,6 +270,7 @@ impl TwinService {
             retired_gates: Mutex::new(Vec::new()),
             stop: shutdown_rx.clone(),
             loaded: Mutex::new(HashSet::new()),
+            interface_times: Mutex::new(HashMap::new()),
         });
         let task = tokio::spawn(run(shared, subscription, shutdown_rx));
         Ok(TwinService {
@@ -399,35 +433,114 @@ impl Shared {
         result
     }
 
-    async fn load_once(&self, request: ConnectToTwin) -> Result<TwinInfo, BackendError> {
+    async fn connect_once(
+        &self,
+        request: ConnectToTwin,
+        mode: ConnectMode,
+    ) -> Result<TwinConnection, BackendError> {
         let backend = Arc::clone(&self.backend);
-        tokio::task::spawn_blocking(move || backend.load_twin(request.project_id, request.twin_id))
-            .await
-            .unwrap_or_else(|e| {
-                Err(BackendError::Failed(format!(
-                    "download ended abnormally: {e}"
-                )))
-            })
+        tokio::task::spawn_blocking(move || {
+            backend.connect_twin(request.project_id, request.twin_id, mode)
+        })
+        .await
+        .unwrap_or_else(|e| {
+            Err(BackendError::Failed(format!(
+                "download ended abnormally: {e}"
+            )))
+        })
     }
 
-    /// Loads the twin. With a password, a refused session (expired token) logs in again and tries once more. With an
-    /// application key there is nothing to renew: the server rejected the key itself, so the error says that and
-    /// nothing is retried.
-    async fn load_with_relogin(&self, request: ConnectToTwin) -> Result<TwinInfo, BackendError> {
-        match self.load_once(request).await {
+    /// The check of the commit (or the load) was refused for a twin that is loaded here: keep the model. The answer
+    /// carries no elements; the caller reads the current state with [`ConnectMode::Republish`]. `original` is the
+    /// refusal, returned if there is no loaded model to keep.
+    fn keep_loaded_model(
+        &self,
+        twin: Uuid,
+        original: BackendError,
+    ) -> Result<TwinConnection, BackendError> {
+        if !self.loaded.lock().unwrap().contains(&twin) {
+            return Err(original);
+        }
+        Ok(TwinConnection {
+            info: TwinInfo {
+                name: String::new(),
+                elements: Vec::new(),
+            },
+            outcome: ConnectOutcome::RepublishedUnchecked(format!(
+                "the session was refused ({original})"
+            )),
+        })
+    }
+
+    /// Connects the twin ([`TwinBackend::connect_twin`]). With a password, a refused session (expired token) logs in
+    /// again and tries once more. With an application key there is nothing to renew: the server rejected the key
+    /// itself, so the error says that and nothing is retried. If the session stays refused for a twin that is loaded
+    /// already, its model is kept (the check of the commit is what was refused): the outcome is
+    /// `RepublishedUnchecked` without elements. No gate is held here: this makes requests to the SysML server.
+    async fn connect_with_relogin(
+        &self,
+        request: ConnectToTwin,
+        mode: ConnectMode,
+    ) -> Result<TwinConnection, BackendError> {
+        let keep = mode == ConnectMode::Auto;
+        match self.connect_once(request, mode).await {
             Err(BackendError::Unauthorized(reason)) if self.credentials.is_application_key() => {
+                let refusal = application_key_rejected(&reason);
+                if keep {
+                    if let Ok(connection) = self.keep_loaded_model(request.twin_id, refusal.clone())
+                    {
+                        return Ok(connection);
+                    }
+                }
                 TwinStats::bump(&self.stats.key_rejected);
-                Err(application_key_rejected(&reason))
+                Err(refusal)
             }
             Err(BackendError::Unauthorized(reason)) => {
                 warn!(twin = %request.twin_id, "the session at the backend was refused ({reason}), logging in again");
                 TwinStats::bump(&self.stats.relogins);
                 *self.logged_in.lock().await = false;
-                self.ensure_login().await?;
-                self.load_once(request).await
+                if let Err(e) = self.ensure_login().await {
+                    if keep {
+                        return self.keep_loaded_model(request.twin_id, e);
+                    }
+                    return Err(e);
+                }
+                match self.connect_once(request, mode).await {
+                    Err(BackendError::Unauthorized(again)) if keep => {
+                        self.keep_loaded_model(request.twin_id, BackendError::Unauthorized(again))
+                    }
+                    other => other,
+                }
             }
             other => other,
         }
+    }
+
+    /// Takes the gate of the twin. If a backend call that holds it does not return within the reload timeout, the
+    /// gate is retired and the new one is taken (nothing else uses it yet), like a reload does.
+    async fn acquire_twin_gate(&self, twin: Uuid) -> OwnedMutexGuard<()> {
+        let gate = self.gate(twin);
+        match tokio::time::timeout(self.options.reload_gate_timeout, gate.lock_owned()).await {
+            Ok(guard) => guard,
+            Err(_) => {
+                // The call may never return. The new forwarders get a new gate, so that they do not wait for it for
+                // ever; the old one is only kept for the wait at shutdown.
+                self.retire_gate(twin);
+                warn!(%twin, "a backend call of the previous load is still running; the request goes on");
+                self.gate(twin).lock_owned().await
+            }
+        }
+    }
+
+    /// Takes the gate of the twin within the reload timeout. `None` if a backend call of a forwarder holds it for
+    /// longer. The gate is never retired here: the forwarders stay, so they must keep using the same gate.
+    async fn try_acquire_gate(&self, twin: Uuid) -> Option<OwnedMutexGuard<()>> {
+        tokio::time::timeout(
+            self.options.reload_gate_timeout,
+            self.gate(twin).lock_owned(),
+        )
+        .await
+        .ok()
     }
 
     async fn handle_request(self: &Arc<Self>, request: ConnectToTwin) {
@@ -441,20 +554,136 @@ impl Shared {
             error!(%twin, "cannot load digital twin: login failed: {e}");
             return;
         }
-        let info = match self.load_with_relogin(request).await {
-            Ok(info) => info,
+        let reload = self.options.reload_on_connect;
+        let mode = if reload {
+            ConnectMode::Reload
+        } else {
+            ConnectMode::Auto
+        };
+        // Step 1: decide. This may make requests to the SysML server (the check of the commit, a login) and may load
+        // the twin; no gate is held, so the forwarders of a loaded twin keep applying updates meanwhile.
+        let kept = !reload && self.loaded.lock().unwrap().contains(&twin);
+        let outcome = match self.connect_with_relogin(request, mode).await {
+            Ok(connection) => match connection.outcome {
+                ConnectOutcome::Republished | ConnectOutcome::RepublishedUnchecked(_) if kept => {
+                    connection.outcome
+                }
+                // loaded now; or loaded in the backend but not published by this service (an earlier publication
+                // failed), so there are no forwarders to keep: a normal publication
+                _ => return self.finish_load(&request, connection).await,
+            },
+            // the twin is loaded and its new commit could not be loaded: keep the old model
+            Err(e @ (BackendError::Failed(_) | BackendError::Unauthorized(_))) if kept => {
+                ConnectOutcome::RepublishedUnchecked(format!(
+                    "the new commit could not be loaded ({e})"
+                ))
+            }
             Err(e) => {
                 TwinStats::bump(&self.stats.failed);
                 error!(%twin, "error while downloading digital twin: {e}");
                 return;
             }
         };
+        // Step 2: the model stays; publish its current state under the gate.
+        self.republish(&request, outcome).await;
+    }
+
+    /// Publishes the interface of a twin that was loaded just now (or that no forwarders were started for).
+    async fn finish_load(self: &Arc<Self>, request: &ConnectToTwin, connection: TwinConnection) {
+        let twin = request.twin_id;
+        let TwinConnection { info, .. } = connection;
         if info.name.is_empty() {
             TwinStats::bump(&self.stats.failed);
             error!(%twin, "the backend returned a digital twin without a name");
             return;
         }
-        self.publish_interface(&request, &info).await;
+        self.publish_interface(request, &info).await;
+    }
+
+    /// Step 2 of a request for a twin that is loaded already: with the gate held, reads the current values with
+    /// [`ConnectMode::Republish`] (no request to the server) and publishes them. The gate is never held during a
+    /// request to the server or a load. If the model has disappeared since step 1 (replaced or released by something
+    /// else), the gate is let go and the twin is loaded.
+    async fn republish(self: &Arc<Self>, request: &ConnectToTwin, decision: ConnectOutcome) {
+        let twin = request.twin_id;
+        let Some(gate) = self.try_acquire_gate(twin).await else {
+            TwinStats::bump(&self.stats.republish_skipped);
+            warn!(%twin, "a backend call of the twin is still running; the current state is not published this time");
+            return;
+        };
+        let connection = match self.connect_once(*request, ConnectMode::Republish).await {
+            Ok(connection) => connection,
+            Err(e) => {
+                TwinStats::bump(&self.stats.failed);
+                error!(%twin, "cannot read the current state of the digital twin: {e}");
+                return;
+            }
+        };
+        if connection.outcome == ConnectOutcome::NotLoaded {
+            drop(gate);
+            warn!(%twin, "the model of the twin is gone; loading it");
+            match self
+                .connect_with_relogin(*request, ConnectMode::Reload)
+                .await
+            {
+                Ok(connection) => self.finish_load(request, connection).await,
+                Err(e) => {
+                    TwinStats::bump(&self.stats.failed);
+                    error!(%twin, "error while downloading digital twin: {e}");
+                }
+            }
+            return;
+        }
+        if connection.info.name.is_empty() {
+            TwinStats::bump(&self.stats.failed);
+            error!(%twin, "the backend returned a digital twin without a name");
+            return;
+        }
+        if let ConnectOutcome::RepublishedUnchecked(reason) = &decision {
+            TwinStats::bump(&self.stats.republished_unchecked);
+            warn!(%twin, "cannot check whether the twin has a new commit ({reason}); its current state is published");
+        } else {
+            TwinStats::bump(&self.stats.republished);
+        }
+        self.publish_current_state(request, &connection.info, gate);
+    }
+
+    /// Publishes the current state of a twin that is loaded already, on the topics of its interface, and the empty
+    /// registration request. The model, the forwarders, the set of forwardable paths and the history stay as they
+    /// are. The gate is held by the caller until this has returned.
+    fn publish_current_state(
+        &self,
+        request: &ConnectToTwin,
+        info: &TwinInfo,
+        gate: OwnedMutexGuard<()>,
+    ) {
+        let twin = request.twin_id;
+        let Some(published) = self.publish_elements(twin, &info.name, &info.elements) else {
+            return;
+        };
+        let register_topic = format!("{}/{REGISTER_FUNCTION}", info.name);
+        if let Err(e) = self
+            .hub
+            .publish(&register_topic, empty_registration().to_json())
+        {
+            warn!(%twin, topic = %register_topic, "cannot publish the registration request: {e}");
+        }
+        self.mark_interface_published(twin);
+        drop(gate);
+        info!(
+            %twin,
+            name = %info.name,
+            elements = info.elements.len(),
+            published,
+            "digital twin already loaded, current state published"
+        );
+    }
+
+    /// Notes that the interface of the twin was just published (after the publication; the gate is held).
+    fn mark_interface_published(&self, twin: Uuid) {
+        if let Some(time) = self.interface_times.lock().unwrap().get(&twin) {
+            time.store(now_unix_ms(), Ordering::SeqCst);
+        }
     }
 
     /// Port of `generateMQTTInterface`, with a valid initial value.
@@ -472,16 +701,15 @@ impl Shared {
         // that it does not overlap with what follows for the twin (the first values are published, new
         // updates are forwarded).
         self.stop_forwarders(twin);
-        let gate = self.gate(twin);
-        if tokio::time::timeout(self.options.reload_gate_timeout, gate.lock())
-            .await
-            .is_err()
-        {
-            // The call may never return. The new forwarders get a new gate, so that they do not wait for it for
-            // ever; the old one is only kept for the wait at shutdown.
-            self.retire_gate(twin);
-            warn!(%twin, "a backend call of the previous load is still running; the reload goes on");
-        }
+        // The gate is kept until the interface is published (end of this function): a client update accepted
+        // meanwhile is not handed to the backend before, so its derived values cannot be overwritten by the
+        // initial values.
+        let _gate_guard = self.acquire_twin_gate(twin).await;
+        let interface_time = Arc::new(AtomicI64::new(0));
+        self.interface_times
+            .lock()
+            .unwrap()
+            .insert(twin, Arc::clone(&interface_time));
 
         // Function topics (payload with `parameters`) are outputs of the twin: a client write there must never
         // reach backend.update_variable, so they are not forwardable paths. Decided by the shape, not by a successful
@@ -492,7 +720,8 @@ impl Shared {
             Arc::new(RwLock::new(forwardable_paths(&info.elements)));
 
         // Subscribe before publishing, so a registration cannot be missed. The server's own empty
-        // request is told apart by its origin.
+        // request is told apart by its origin (and counted; it is one message per load, so this subscription
+        // stays a plain one).
         match self
             .hub
             .subscribe(&register_topic, self.options.subscription_capacity.max(1))
@@ -513,7 +742,9 @@ impl Shared {
             }
         }
 
-        match self.hub.subscribe(
+        // Client messages only: the server's own publications (many per update, with derived values) would take
+        // room in the bounded channel and could push client messages out of it.
+        match self.hub.subscribe_clients(
             &format!("{}/#", info.name),
             self.options.subscription_capacity.max(1),
         ) {
@@ -523,6 +754,7 @@ impl Shared {
                     twin,
                     info.name.clone(),
                     paths,
+                    interface_time,
                     sub,
                 ));
                 self.add_forwarder(twin, handle);
@@ -535,14 +767,13 @@ impl Shared {
         let Some(published) = self.publish_elements(twin, &info.name, &info.elements) else {
             return;
         };
-        let empty = FunctionRegistrationRequest {
-            linked_variable_return: String::new(),
-            linked_variables: Vec::new(),
-            qualified_name: String::new(),
-        };
-        if let Err(e) = self.hub.publish(&register_topic, empty.to_json()) {
+        if let Err(e) = self
+            .hub
+            .publish(&register_topic, empty_registration().to_json())
+        {
             warn!(%twin, topic = %register_topic, "cannot publish the registration request: {e}");
         }
+        self.mark_interface_published(twin);
         TwinStats::bump(&self.stats.loaded);
         info!(
             %twin,
@@ -658,6 +889,15 @@ impl Shared {
     }
 }
 
+/// The empty registration request: "interface complete" for clients, not a registration.
+fn empty_registration() -> FunctionRegistrationRequest {
+    FunctionRegistrationRequest {
+        linked_variable_return: String::new(),
+        linked_variables: Vec::new(),
+        qualified_name: String::new(),
+    }
+}
+
 /// The error for a download that the SysMLv2 server refused with HTTP 401 although an application key is configured.
 /// `reason` is the text of the backend; the key itself is never part of it.
 fn application_key_rejected(reason: &str) -> BackendError {
@@ -762,6 +1002,31 @@ fn forwardable_paths(elements: &[TwinElement]) -> HashSet<String> {
         .collect()
 }
 
+/// Maps the derived values of an update to the topics of the interface: a variable that has a function attached is
+/// listed as `<variable>/return`, any other as `<variable>`; `paths` is the set of listed variable topics. A variable
+/// that is not listed, and a value that is no valid value payload, is dropped. Returns the elements with their topic
+/// path and the number of dropped ones.
+fn derived_topics(derived: Vec<TwinElement>, paths: &HashSet<String>) -> (Vec<TwinElement>, usize) {
+    let mut topics = Vec::with_capacity(derived.len());
+    let mut dropped = 0;
+    for mut element in derived {
+        let with_return = format!("{}/{RETURN_TOPIC}", element.path);
+        if paths.contains(&with_return) {
+            element.path = with_return;
+        } else if !paths.contains(&element.path) {
+            dropped += 1;
+            continue;
+        }
+        if !valid_element_path(&element.path) || classify(element.initial_json.as_bytes()).is_err()
+        {
+            dropped += 1;
+            continue;
+        }
+        topics.push(element);
+    }
+    (topics, dropped)
+}
+
 /// Hands client updates of the variables of a twin to the backend, with the time the hub accepted them. `paths` is
 /// shared with the registration forwarder, which adds the variables a function registration creates.
 async fn forward_variable_updates(
@@ -769,14 +1034,18 @@ async fn forward_variable_updates(
     twin: Uuid,
     name: String,
     paths: Arc<RwLock<HashSet<String>>>,
+    interface_time: Arc<AtomicI64>,
     mut sub: HubSubscription,
 ) {
     let prefix = format!("{name}/");
     let mut stop = shared.stop.clone();
+    // Per topic (relative to the twin name, as published): when this forwarder last published anything on it (a derived
+    // value or a correction, see below). Belongs to this load; a reload republishes everything anyway.
+    let mut last_server_publish_ms: HashMap<String, i64> = HashMap::new();
     while let Some(message) = next_message(&mut sub, &mut stop).await {
         if message.origin == Origin::Server {
             continue;
-        } // eigene Initialwerte ignorieren
+        } // the server's own publications (not offered to a client-only subscription, kept as a guard)
         let Some(path) = message.topic.strip_prefix(&prefix) else {
             continue;
         };
@@ -798,21 +1067,80 @@ async fn forward_variable_updates(
         };
         let (backend, path) = (Arc::clone(&shared.backend), path.to_owned());
         let received_at_ms = message.received_at_ms;
+        let derive = shared.options.publish_derived_values;
+        // The gate first: the publication of the interface happens under it, so what it published is known
+        // (and nothing more is published) once the gate is held.
         let gate = shared.gate(twin).lock_owned().await;
-        // The gate is kept until the function payloads are published (see `forward_registrations`).
+        // The client's own message is published again (see below) only if a server publication on its topic, or the
+        // publication of the whole interface, may have reached the subscribers after it.
+        let latest = last_server_publish_ms
+            .get(&path)
+            .copied()
+            .unwrap_or(0)
+            .max(interface_time.load(Ordering::SeqCst));
+        let echo = (latest >= received_at_ms).then(|| TwinElement {
+            path: path.clone(),
+            initial_json: json.clone(),
+        });
+        // The gate is kept until everything of the update is published (see `forward_registrations`).
         match tokio::task::spawn_blocking(move || {
             (
-                backend.update_variable(twin, &path, &json, received_at_ms),
+                backend.update_variable(twin, &path, &json, received_at_ms, derive),
                 gate,
             )
         })
         .await
         {
-            Ok((Ok(elements), gate)) => {
-                // The function payloads this update triggered. They are published with `Origin::Server` and their
-                // paths are not in `paths`, so this forwarder never hands them back to the backend. No lock is
-                // held here.
-                if !elements.is_empty() && shared.publish_elements(twin, &name, &elements).is_none()
+            Ok((Ok(outcome), gate)) => {
+                // Everything is published with `Origin::Server`, which the forwarder never hands to the backend (it
+                // is not even offered to it), whatever the path. No lock is held while publishing.
+                //
+                // The broker delivers a client message to the subscribers when it accepts it, but the derived
+                // values of an earlier update only after that update was processed. If this forwarder published
+                // anything (a derived value, or a correction) on this topic at or after the arrival of this
+                // message, that may have reached the subscribers after the client value: the client value is then
+                // published once more, and the publication is recorded like any other. The publication of the
+                // interface (initial values, current state) counts for every topic. So the last message on the
+                // topic is the client's value, as far as the limits in the README allow.
+                if let Some(echo) = echo {
+                    match shared.publish_elements(twin, &name, std::slice::from_ref(&echo)) {
+                        Some(_) => {
+                            TwinStats::bump(&shared.stats.derived_echoes);
+                            last_server_publish_ms.insert(echo.path.clone(), now_unix_ms());
+                        }
+                        None => return,
+                    }
+                }
+                // First the variables the model changed, then the function payloads this update triggered (which
+                // carry their current values).
+                if derive && !outcome.derived.is_empty() {
+                    let (topics, skipped) = derived_topics(outcome.derived, &paths.read().unwrap());
+                    if skipped > 0 {
+                        shared
+                            .stats
+                            .derived_skipped
+                            .fetch_add(skipped as u64, Ordering::Relaxed);
+                        debug!(%twin, skipped, "derived values that are not in the published interface or no valid value payload were skipped");
+                    }
+                    match shared.publish_elements(twin, &name, &topics) {
+                        Some(published) => {
+                            shared
+                                .stats
+                                .derived_published
+                                .fetch_add(published as u64, Ordering::Relaxed);
+                            // after publishing: a message the clients sent before this time is not newer than it
+                            let now = now_unix_ms();
+                            for topic in &topics {
+                                last_server_publish_ms.insert(topic.path.clone(), now);
+                            }
+                        }
+                        None => return,
+                    }
+                }
+                if !outcome.function_calls.is_empty()
+                    && shared
+                        .publish_elements(twin, &name, &outcome.function_calls)
+                        .is_none()
                 {
                     return;
                 }
@@ -827,6 +1155,48 @@ async fn forward_variable_updates(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn derived(path: &str, json: &str) -> TwinElement {
+        TwinElement {
+            path: path.to_owned(),
+            initial_json: json.to_owned(),
+        }
+    }
+
+    const VALUE: &str = r#"{"time_point":"2026-11-19T10:00:00Z","value":1}"#;
+
+    fn set(paths: &[&str]) -> HashSet<String> {
+        paths.iter().map(|p| (*p).to_owned()).collect()
+    }
+
+    #[test]
+    fn derived_values_go_to_the_listed_topic() {
+        let paths = set(&["a/x", "a/f/return", "a/f/add"]);
+        let (topics, dropped) = derived_topics(
+            vec![
+                derived("a/x", VALUE),
+                derived("a/f", VALUE),
+                derived("a/unknown", VALUE),
+                derived("a/x", "{value=0}"),
+            ],
+            &paths,
+        );
+        let got: Vec<&str> = topics.iter().map(|t| t.path.as_str()).collect();
+        assert_eq!(got, ["a/x", "a/f/return"]);
+        assert_eq!(dropped, 2);
+    }
+
+    #[test]
+    fn after_a_runtime_registration_the_return_topic_wins() {
+        // the variable was listed as `a/v` at the load; the registration added `a/v/return` (and kept `a/v`)
+        let paths = set(&["a/v", "a/v/return", "a/v/add"]);
+        let (topics, dropped) = derived_topics(vec![derived("a/v", VALUE)], &paths);
+        assert_eq!(dropped, 0);
+        assert_eq!(topics[0].path, "a/v/return");
+        // before the registration the plain topic is used
+        let (topics, _) = derived_topics(vec![derived("a/v", VALUE)], &set(&["a/v"]));
+        assert_eq!(topics[0].path, "a/v");
+    }
 
     #[test]
     fn function_payloads_are_recognized_by_shape() {

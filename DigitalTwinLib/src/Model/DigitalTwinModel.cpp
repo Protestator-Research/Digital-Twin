@@ -174,7 +174,7 @@ namespace DigitalTwin::Model {
 			}
 			if (type == "StringVariable")
 			{
-				auto json_value = DigitalTwin::Communication::StringValueEntity(payload);
+				auto json_value = DigitalTwin::Communication::StringValueEntity::fromJson(payload);
 				result.timePoint = json_value.getTimepoint();
 				dynamic_cast<StringVariable*>(variableToBeEdited)->setValue(json_value.getValue());
 			}
@@ -183,8 +183,9 @@ namespace DigitalTwin::Model {
 
 			result.changes = tracking.collectChanges(variableToBeEdited, variablePath);
 
-			// Every function that has a changed variable as argument now carries new parameter values. The topic is
-			// the same one getElementValueEntities uses: <path of the return variable>/<function name>.
+			// A function that fired (every one of its arguments delivered a new value since its last firing, possibly
+			// over several updates, see StateTracking) carries new parameter values. The topic is the same one
+			// getElementValueEntities uses: <path of the return variable>/<function name>.
 			for (const auto& triggered : tracking.collectTriggeredFunctions())
 			{
 				try
@@ -473,6 +474,9 @@ namespace DigitalTwin::Model {
 									IVariable* connectedVariable = nullptr;
 									if (reference && reference->referent() && reference->referent()->qualifiedName().has_value())
 										connectedVariable = dynamic_cast<IVariable*>(getElementFromQualifiedName(reference->referent()->qualifiedName().value()));
+									if (connectedVariable == nullptr)
+										std::cerr << "Function " << qualifiedName << " invoked by variable " << variable->getName()
+										<< " has an unresolved argument, it waits for all arguments and therefore never fires." << std::endl;
 									invokedFunction->appendParameter(connectedVariable);
 								}
 								invokedFunction->setReturnVariable(variable);
@@ -918,8 +922,12 @@ namespace DigitalTwin::Model {
 				}
 
 				// An unresolved argument is not linked (updateLinkedVariables would dereference it). The nullptr is
-				// still appended so that createFunctionValueEntity reports the unresolved argument as before.
-				if (argument != nullptr)
+				// still appended so that createFunctionValueEntity reports the unresolved argument as before. Such a
+				// function never fires, because it waits for all of its arguments.
+				if (argument == nullptr)
+					std::cerr << "Function " << functionQualifiedName << " has an unresolved argument for parameter '" << parameterName
+					<< "', it waits for all arguments and therefore never fires." << std::endl;
+				else
 				{
 					// Start with the current value; otherwise the payload carries the default until the linked variable changes.
 					argument->setStateValue(linkedArgument->getStateValue());

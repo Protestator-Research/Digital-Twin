@@ -8,7 +8,8 @@ use std::time::Duration;
 use uuid::Uuid;
 
 use super::backend::{
-    BackendError, Credentials, StoreSettings, StoreStats, TwinBackend, TwinElement, TwinInfo,
+    BackendError, ConnectMode, ConnectOutcome, Credentials, StoreSettings, StoreStats, TwinBackend,
+    TwinConnection, TwinElement, TwinInfo, UpdateOutcome,
 };
 
 #[cxx::bridge(namespace = "dtrs")]
@@ -26,11 +27,22 @@ mod bridge {
         elements: Vec<TwinElement>,
     }
 
-    /// Result of a variable update: the function payloads the update triggered (path relative to the twin name).
+    /// Result of a variable update (paths relative to the twin name): the other variables the model changed
+    /// (value payloads) and the function payloads the update triggered.
     struct VariableUpdate {
         code: i32,
         message: String,
+        derived: Vec<TwinElement>,
+        function_calls: Vec<TwinElement>,
+    }
+
+    /// Result of a connect request: like `TwinLoad`, plus what was done (`status`, see `ffi/dt_facade.h`).
+    struct TwinConnect {
+        code: i32,
+        message: String,
+        name: String,
         elements: Vec<TwinElement>,
+        status: i32,
     }
 
     struct TwinLoad {
@@ -74,8 +86,12 @@ mod bridge {
         /// The application key is the bearer token; no request is made, see `ffi/dt_facade.h`.
         fn facade_login_application_key(url: &str, port: u16, application_key: &str) -> CallResult;
         fn facade_load_twin(project_id: &str, twin_id: &str) -> TwinLoad;
+        /// `mode`: 0 auto, 1 reload, 2 republish without the commit check, see `ffi/dt_facade.h`.
+        fn facade_connect_twin(project_id: &str, twin_id: &str, mode: i32) -> TwinConnect;
         /// Test/diagnostic support: `getJson()` of one value entity per type, no server needed.
         fn facade_sample_initial_values() -> Vec<TwinElement>;
+        /// Test/diagnostic support: the payloads built for derived values, one per type, no model needed.
+        fn facade_sample_derived_payloads(arrival_ms: i64, trigger_ms: i64) -> Vec<TwinElement>;
         fn facade_register_function(twin_id: &str, request_json: &str) -> FunctionRegistration;
         fn facade_release_twin(twin_id: &str) -> CallResult;
 
@@ -85,6 +101,7 @@ mod bridge {
             path: &str,
             payload_json: &str,
             received_at_ms: i64,
+            derive: bool,
         ) -> VariableUpdate;
 
         /// Creates the history store once; a second call is an error.
@@ -99,6 +116,20 @@ mod bridge {
 /// `payload::values::classify` contract without a Structura server.
 pub fn sample_initial_values() -> Vec<TwinElement> {
     bridge::facade_sample_initial_values()
+        .into_iter()
+        .map(|e| TwinElement {
+            path: e.path,
+            initial_json: e.initial_json,
+        })
+        .collect()
+}
+
+/// The derived-value payloads the facade builds from a hand-built update result (see `ffi/dt_facade.h`): the
+/// addressed variable is not part of it, an integer beyond `int` gets none. Their `time_point` is `trigger_ms`
+/// (Unix milliseconds, UTC) if it is positive, else the update result has none and `arrival_ms` is used.
+/// Test/diagnostic support, no Structura server or model needed.
+pub fn sample_derived_payloads(arrival_ms: i64, trigger_ms: i64) -> Vec<TwinElement> {
+    bridge::facade_sample_derived_payloads(arrival_ms, trigger_ms)
         .into_iter()
         .map(|e| TwinElement {
             path: e.path,
@@ -167,6 +198,45 @@ impl TwinBackend for FfiBackend {
         })
     }
 
+    fn connect_twin(
+        &self,
+        project_id: Uuid,
+        twin_id: Uuid,
+        mode: ConnectMode,
+    ) -> Result<TwinConnection, BackendError> {
+        let mode = match mode {
+            ConnectMode::Auto => 0,
+            ConnectMode::Reload => 1,
+            ConnectMode::Republish => 2,
+        };
+        let r = bridge::facade_connect_twin(&project_id.to_string(), &twin_id.to_string(), mode);
+        if r.code == 3 {
+            // the listing worked and has no such twin (CODE_NOT_FOUND)
+            return Err(BackendError::NotFound(r.message));
+        }
+        check(r.code, r.message.clone())?;
+        let outcome = match r.status {
+            3 => ConnectOutcome::NotLoaded,
+            1 => ConnectOutcome::Republished,
+            2 => ConnectOutcome::RepublishedUnchecked(r.message),
+            _ => ConnectOutcome::Loaded,
+        };
+        Ok(TwinConnection {
+            info: TwinInfo {
+                name: r.name,
+                elements: r
+                    .elements
+                    .into_iter()
+                    .map(|e| TwinElement {
+                        path: e.path,
+                        initial_json: e.initial_json,
+                    })
+                    .collect(),
+            },
+            outcome,
+        })
+    }
+
     fn register_function(
         &self,
         twin_id: Uuid,
@@ -194,21 +264,29 @@ impl TwinBackend for FfiBackend {
         path: &str,
         payload_json: &str,
         received_at_ms: i64,
-    ) -> Result<Vec<TwinElement>, BackendError> {
+        derive: bool,
+    ) -> Result<UpdateOutcome, BackendError> {
         let r = bridge::facade_update_variable(
             &twin_id.to_string(),
             path,
             payload_json,
             received_at_ms,
+            derive,
         );
         check(r.code, r.message)?;
-        Ok(r.elements
-            .into_iter()
-            .map(|e| TwinElement {
-                path: e.path,
-                initial_json: e.initial_json,
-            })
-            .collect())
+        let convert = |elements: Vec<bridge::TwinElement>| -> Vec<TwinElement> {
+            elements
+                .into_iter()
+                .map(|e| TwinElement {
+                    path: e.path,
+                    initial_json: e.initial_json,
+                })
+                .collect()
+        };
+        Ok(UpdateOutcome {
+            derived: convert(r.derived),
+            function_calls: convert(r.function_calls),
+        })
     }
 
     fn configure_store(&self, settings: &StoreSettings) -> Result<(), BackendError> {

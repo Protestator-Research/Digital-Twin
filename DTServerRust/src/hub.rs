@@ -83,6 +83,8 @@ impl HubSubscription {
 
 struct InternalSub {
     filter: String,
+    /// Messages of [`Origin::Server`] are not offered to this subscriber.
+    clients_only: bool,
     tx: mpsc::Sender<Message>,
     dropped: Arc<AtomicU64>,
 }
@@ -104,7 +106,9 @@ impl InternalBus {
             if sub.tx.is_closed() {
                 return false;
             }
-            if !topic::match_filter(&sub.filter, topic) {
+            if (sub.clients_only && message.origin == Origin::Server)
+                || !topic::match_filter(&sub.filter, topic)
+            {
                 return true;
             }
             match sub.tx.try_send(message.clone()) {
@@ -152,6 +156,25 @@ impl Hub {
     /// Subscribes to all messages matching `filter` (same wildcard rules as the broker). `capacity` is the
     /// size of the bounded channel.
     pub fn subscribe(&self, filter: &str, capacity: usize) -> Result<HubSubscription, HubError> {
+        self.subscribe_inner(filter, capacity, false)
+    }
+
+    /// Like [`Hub::subscribe`], but messages of [`Origin::Server`] are never offered to this subscription, so
+    /// the server's own publications do not take room in its channel (and cannot push client messages out of it).
+    pub fn subscribe_clients(
+        &self,
+        filter: &str,
+        capacity: usize,
+    ) -> Result<HubSubscription, HubError> {
+        self.subscribe_inner(filter, capacity, true)
+    }
+
+    fn subscribe_inner(
+        &self,
+        filter: &str,
+        capacity: usize,
+        clients_only: bool,
+    ) -> Result<HubSubscription, HubError> {
         if capacity == 0 {
             return Err(HubError::ZeroCapacity);
         }
@@ -167,6 +190,7 @@ impl Hub {
         }
         subs.push(InternalSub {
             filter: filter.to_owned(),
+            clients_only,
             tx,
             dropped: Arc::clone(&dropped),
         });
@@ -246,6 +270,33 @@ mod tests {
         assert_eq!(all.try_recv().unwrap().payload, Bytes::from_static(b"1"));
         assert_eq!(&*one.try_recv().unwrap().topic, "a/x");
         assert!(other.try_recv().is_err());
+    }
+
+    #[test]
+    fn client_only_subscriptions_are_not_offered_server_messages() {
+        let hub = hub();
+        let mut all = hub.subscribe("t/#", 8).unwrap();
+        // capacity 1: a server message that took room would make the client message below a drop
+        let mut clients = hub.subscribe_clients("t/#", 1).unwrap();
+        for _ in 0..5 {
+            hub.publish("t/x", &b"server"[..]).unwrap();
+        }
+        assert_eq!(clients.dropped(), 0);
+        assert!(clients.try_recv().is_err());
+        let client_message = Message {
+            origin: Origin::Client,
+            topic: Arc::from("t/x"),
+            payload: Bytes::from_static(b"client"),
+            received_at_ms: 1,
+        };
+        hub.core.internal.offer(&client_message);
+        assert_eq!(clients.try_recv().unwrap(), client_message);
+        assert_eq!(clients.dropped(), 0);
+        // the plain subscription still sees both kinds
+        let seen: Vec<_> = std::iter::from_fn(|| all.try_recv().ok()).collect();
+        assert_eq!(seen.len(), 6);
+        assert!(hub.subscribe_clients("", 1).is_err());
+        assert!(hub.subscribe_clients("t", 0).is_err());
     }
 
     #[test]

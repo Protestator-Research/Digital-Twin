@@ -64,7 +64,9 @@ namespace DigitalTwin {
                 existingModel = found->second;
             }
         }
-        // No new announcement: the server reloads the twin and publishes its initial values on every one.
+        // No new announcement. A server with run.twin.reload_on_connect off (the default) republishes the current state of
+        // a twin it has loaded already, without loading it again (unless its commit changed); with the setting on it loads
+        // the twin again and publishes its initial values on every announcement.
         if (existingModel != nullptr)
             return existingModel;
 

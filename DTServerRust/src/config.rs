@@ -301,6 +301,17 @@ impl fmt::Debug for ApiConfig {
     }
 }
 
+/// `run.twin.*`: the behaviour of the twin logic.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TwinConfig {
+    /// After a client update, publish the values of the variables the model changed as a consequence (linked
+    /// variables) on their topics (default true). Off: only the function payloads the update triggered are published.
+    pub publish_derived_values: bool,
+    /// Load the twin again on every `connectToTwin`, as before (default false). Off: a twin whose model is already
+    /// loaded is not loaded again; its current state is published instead (unless its commit changed).
+    pub reload_on_connect: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Config {
     pub sysml: SysmlConfig,
@@ -308,6 +319,7 @@ pub struct Config {
     pub rest: RestConfig,
     pub history: HistoryConfig,
     pub api: ApiConfig,
+    pub twin: TwinConfig,
     /// Path given by `instance.config`, if any.
     pub config_file: Option<String>,
     /// Invalid command line ports. They only count as errors if the file does not override them
@@ -386,6 +398,7 @@ struct FileRun {
     rest: Option<FileRest>,
     api: Option<FileApi>,
     history: Option<FileHistory>,
+    twin: Option<FileTwin>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -443,6 +456,12 @@ struct FileApi {
     listen: Option<String>,
     database_url: Option<String>,
     behind_proxy: Option<BoolValue>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct FileTwin {
+    publish_derived_values: Option<BoolValue>,
+    reload_on_connect: Option<BoolValue>,
 }
 
 /// A JSON value that may be written as boolean or as text (`true`, `"true"`, `"yes"`, `"on"`, `"1"` and the
@@ -553,6 +572,10 @@ impl Config {
                 database_url: String::new(),
                 behind_proxy: false,
             },
+            twin: TwinConfig {
+                publish_derived_values: true,
+                reload_on_connect: false,
+            },
             config_file: (!config_file.is_empty()).then_some(config_file),
             deferred,
         }
@@ -581,7 +604,8 @@ impl Config {
 
     /// Environment overrides, they beat the file and the command line:
     /// `DT_SYSML_PASSWORD`, `DT_SYSML_APPLICATION_KEY`, `DT_HISTORY_DATABASE_URL`, `DT_MQTT_SESSION_DATABASE_URL`,
-    /// `DT_API_LISTEN`, `DT_API_DATABASE_URL` and `DT_API_BEHIND_PROXY`. Empty values are ignored; an invalid boolean is reported by [`Config::validate`].
+    /// `DT_API_LISTEN`, `DT_API_DATABASE_URL`, `DT_API_BEHIND_PROXY`, `DT_TWIN_PUBLISH_DERIVED_VALUES` and `DT_TWIN_RELOAD_ON_CONNECT`. Empty values
+    /// are ignored; an invalid boolean is reported by [`Config::validate`].
     pub fn apply_env(&mut self, get: impl Fn(&str) -> Option<String>) {
         let non_empty = |name: &str| get(name).filter(|v| !v.is_empty());
         if let Some(v) = non_empty("DT_SYSML_PASSWORD") {
@@ -611,6 +635,28 @@ impl Config {
                 None => self.deferred.push(Deferred {
                     file_key: "run.api.behind_proxy",
                     cli_key: "DT_API_BEHIND_PROXY",
+                    message: format!("{v:?} is not a boolean (true or false)"),
+                }),
+            }
+        }
+        if let Some(v) = non_empty("DT_TWIN_PUBLISH_DERIVED_VALUES") {
+            match parse_bool(&v) {
+                Some(b) => self.twin.publish_derived_values = b,
+                // reported by `validate`, like an invalid command line value
+                None => self.deferred.push(Deferred {
+                    file_key: "run.twin.publish_derived_values",
+                    cli_key: "DT_TWIN_PUBLISH_DERIVED_VALUES",
+                    message: format!("{v:?} is not a boolean (true or false)"),
+                }),
+            }
+        }
+        if let Some(v) = non_empty("DT_TWIN_RELOAD_ON_CONNECT") {
+            match parse_bool(&v) {
+                Some(b) => self.twin.reload_on_connect = b,
+                // reported by `validate`, like an invalid command line value
+                None => self.deferred.push(Deferred {
+                    file_key: "run.twin.reload_on_connect",
+                    cli_key: "DT_TWIN_RELOAD_ON_CONNECT",
                     message: format!("{v:?} is not a boolean (true or false)"),
                 }),
             }
@@ -854,6 +900,14 @@ impl Config {
                 self.api.behind_proxy = v.to_bool("run.api.behind_proxy")?;
             }
         }
+        if let Some(twin) = &run.twin {
+            if let Some(v) = &twin.publish_derived_values {
+                self.twin.publish_derived_values = v.to_bool("run.twin.publish_derived_values")?;
+            }
+            if let Some(v) = &twin.reload_on_connect {
+                self.twin.reload_on_connect = v.to_bool("run.twin.reload_on_connect")?;
+            }
+        }
         Ok(())
     }
 }
@@ -902,6 +956,7 @@ mod tests {
         assert_eq!(c.api.listen, "");
         assert_eq!(c.api.database_url, "");
         assert!(!c.api.behind_proxy);
+        assert!(c.twin.publish_derived_values);
         assert_eq!(c.mqtt.session_database_url, "");
     }
 
@@ -1035,6 +1090,102 @@ mod tests {
         let mut c = config(&[]);
         c.apply_env(|name| (name == "DT_API_BEHIND_PROXY").then(|| "perhaps".to_owned()));
         assert!(!c.api.behind_proxy);
+        assert!(c.validate().is_err());
+    }
+
+    #[test]
+    fn publish_derived_values_is_parsed_from_the_file() {
+        let mut c = config(&[]);
+        assert!(c.twin.publish_derived_values, "on by default");
+        for (json, expected) in [
+            (
+                r#"{"run":{"twin":{"publish_derived_values":false}}}"#,
+                false,
+            ),
+            (r#"{"run":{"twin":{"publish_derived_values":"yes"}}}"#, true),
+            (
+                r#"{"run":{"twin":{"publish_derived_values":"Off"}}}"#,
+                false,
+            ),
+            (r#"{"run":{"twin":{"publish_derived_values":"1"}}}"#, true),
+            (r#"{"run":{"twin":{"publish_derived_values":true}}}"#, true),
+        ] {
+            c.apply_json(json).unwrap();
+            assert_eq!(c.twin.publish_derived_values, expected, "{json}");
+        }
+        // a file without the key leaves the value alone
+        c.apply_json(r#"{"run":{"twin":{"publish_derived_values":false}}}"#)
+            .unwrap();
+        c.apply_json(r#"{"run":{"twin":{}}}"#).unwrap();
+        c.apply_json(r#"{"run":{}}"#).unwrap();
+        assert!(!c.twin.publish_derived_values);
+        for bad in [
+            r#"{"run":{"twin":{"publish_derived_values":"maybe"}}}"#,
+            r#"{"run":{"twin":{"publish_derived_values":2}}}"#,
+        ] {
+            assert!(c.apply_json(bad).is_err(), "{bad}");
+        }
+        assert!(format!("{c:?}").contains("publish_derived_values: false"));
+    }
+
+    #[test]
+    fn reload_on_connect_is_parsed_from_file_and_environment() {
+        let mut c = config(&[]);
+        assert!(!c.twin.reload_on_connect, "off by default");
+        for (json, expected) in [
+            (r#"{"run":{"twin":{"reload_on_connect":true}}}"#, true),
+            (r#"{"run":{"twin":{"reload_on_connect":"off"}}}"#, false),
+            (r#"{"run":{"twin":{"reload_on_connect":"Yes"}}}"#, true),
+            (r#"{"run":{"twin":{}}}"#, true),
+        ] {
+            c.apply_json(json).unwrap();
+            assert_eq!(c.twin.reload_on_connect, expected, "{json}");
+        }
+        for bad in [
+            r#"{"run":{"twin":{"reload_on_connect":"maybe"}}}"#,
+            r#"{"run":{"twin":{"reload_on_connect":2}}}"#,
+        ] {
+            assert!(c.apply_json(bad).is_err(), "{bad}");
+        }
+        assert!(format!("{c:?}").contains("reload_on_connect: true"));
+        // independent of the other key
+        assert!(c.twin.publish_derived_values);
+        // the environment beats the file
+        let mut c = config(&[]);
+        c.apply_json(r#"{"run":{"twin":{"reload_on_connect":false}}}"#)
+            .unwrap();
+        c.apply_env(|name| (name == "DT_TWIN_RELOAD_ON_CONNECT").then(|| "true".to_owned()));
+        assert!(c.twin.reload_on_connect);
+        c.apply_env(|name| (name == "DT_TWIN_RELOAD_ON_CONNECT").then(String::new));
+        assert!(c.twin.reload_on_connect, "empty is ignored");
+        assert!(c.validate().is_ok());
+        let mut c = config(&[]);
+        c.apply_env(|name| (name == "DT_TWIN_RELOAD_ON_CONNECT").then(|| "perhaps".to_owned()));
+        assert!(!c.twin.reload_on_connect);
+        assert!(c.validate().is_err());
+    }
+
+    #[test]
+    fn publish_derived_values_environment_beats_the_file() {
+        let mut c = config(&[]);
+        c.apply_json(r#"{"run":{"twin":{"publish_derived_values":true}}}"#)
+            .unwrap();
+        c.apply_env(|name| (name == "DT_TWIN_PUBLISH_DERIVED_VALUES").then(|| "off".to_owned()));
+        assert!(!c.twin.publish_derived_values);
+        c.apply_env(|name| (name == "DT_TWIN_PUBLISH_DERIVED_VALUES").then(String::new));
+        assert!(!c.twin.publish_derived_values, "empty is ignored");
+        assert!(c.validate().is_ok());
+        let mut c = config(&[]);
+        c.apply_json(r#"{"run":{"twin":{"publish_derived_values":false}}}"#)
+            .unwrap();
+        c.apply_env(|name| (name == "DT_TWIN_PUBLISH_DERIVED_VALUES").then(|| "1".to_owned()));
+        assert!(c.twin.publish_derived_values);
+        // an invalid value is an error, not silently the default
+        let mut c = config(&[]);
+        c.apply_env(|name| {
+            (name == "DT_TWIN_PUBLISH_DERIVED_VALUES").then(|| "perhaps".to_owned())
+        });
+        assert!(c.twin.publish_derived_values);
         assert!(c.validate().is_err());
     }
 

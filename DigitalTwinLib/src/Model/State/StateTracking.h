@@ -3,6 +3,7 @@
 #pragma once
 
 #include <map>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -25,7 +26,10 @@ namespace DigitalTwin::Model {
 
 		const std::vector<ModelTreeEntry>& entries() const;
 
-		/** Records the changes of variables and the triggered functions while it lives, in the order of their first notification. */
+		/**
+		 * Records the changes of variables and the triggered functions while it lives, in the order of their first
+		 * notification. The deliveries of the arguments of the functions (the join state) are kept across scopes.
+		 */
 		class CPPDIGITALTWINLIB_EXPORT Scope {
 		public:
 			explicit Scope(StateTracking& tracking);
@@ -51,7 +55,9 @@ namespace DigitalTwin::Model {
 		};
 
 		/**
-		 * The functions that were triggered by the recorded changes, in the order of their first trigger. Left out are
+		 * The functions that fired in the recorded scope, in the order of their firing. A function fires when, since
+		 * its last firing, every one of its arguments delivered a new value (join per round; the deliveries may
+		 * come from several scopes). Left out are
 		 * functions that are no longer the invocation of their return variable (replaced by a later registration)
 		 * and functions whose return variable has no function topic. The latter are the paths that
 		 * DigitalTwinModel::getElementValueEntities publishes: Controllables and Measurables that have no Port
@@ -67,8 +73,13 @@ namespace DigitalTwin::Model {
 
 		void variableChanged(IVariable& variable) override;
 
-		/** Records the function (once) while a Scope lives. */
-		void functionTriggered(Function& function) override;
+		/**
+		 * Counts the delivery of the argument while a Scope lives (changes outside a Scope, like restore, are no
+		 * delivery). When every distinct argument of the function has delivered, the function is recorded (once
+		 * per scope) and its deliveries are reset. A function with an unresolved (nullptr) argument or without
+		 * arguments never fires.
+		 */
+		void functionTriggered(Function& function, IVariable& argument) override;
 
 	private:
 		std::vector<ModelTreeEntry> Entries;
@@ -78,5 +89,6 @@ namespace DigitalTwin::Model {
 		bool Recording = false;
 		std::vector<const IVariable*> Changed;
 		std::vector<Function*> Triggered;
+		std::map<Function*, std::set<const IVariable*>> Delivered;   // join state, NOT cleared by a Scope
 	};
 }

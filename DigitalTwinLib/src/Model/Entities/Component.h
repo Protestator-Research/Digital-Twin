@@ -55,10 +55,18 @@ namespace DigitalTwin::Model {
         std::vector<std::string> getAllMQTTTopics();
         std::vector<std::pair<std::string, IVariable*>> getAllMQTTVariables();
 
+        /**
+         * Creates an instance of this part definition. Controllables and measurables that have a function invocation
+         * are copied and get their own invocation, bound to the copies of the arguments (regardless of the
+         * order in which the variables are visited; an argument may also live in a nested part). Everything else (measurables without function, attributes) is
+         * shared with the definition.
+         */
         Component* instantiate(std::string name);
 
     private:
-
+        using CopyList = std::vector<std::pair<IVariable*, IVariable*>>;
+        /** Builds the instance and records every (original, copy) pair of the whole subtree in copies; no rebinding. */
+        Component* instantiateInto(std::string name, CopyList& copies);
     };
 }
 
