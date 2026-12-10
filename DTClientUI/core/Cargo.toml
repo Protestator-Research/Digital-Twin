@@ -1,0 +1,49 @@
+[package]
+name = "dtclient-core"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+name = "dtclient_core"
+
+[dependencies]
+# Time points of the payloads (calendar arithmetic only, no clock and no time zone database).
+chrono = { version = "0.4", default-features = false, features = ["std"] }
+# Bounded parallel requests when the twins of all projects are loaded.
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+# The OS keychain. The default `v1` feature uses Keychain on macOS, Credential Manager on Windows and the
+# Secret Service over D-Bus on Linux, through the pure Rust `zbus` (no libdbus headers needed).
+keyring = "4"
+# TLS is rustls with the verifier of the operating system (the default features of 0.13).
+reqwest = "0.13"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["raw_value"] }
+thiserror = "2"
+# MQTT client in the versions 3.1.1 and 5. Default features are off: `use-rustls-no-provider` brings TLS without
+# choosing a crypto provider (the provider is chosen below, once, for the whole crate).
+rumqttc = { version = "0.25", default-features = false, features = ["use-rustls-no-provider"] }
+# The one TLS stack of the crate. Its crypto provider is aws-lc-rs, the one `reqwest` uses. `ring` is not enabled
+# here; every rustls config is built with `aws_lc_rs::default_provider()` explicitly (see `mqtt::tls`), so no
+# process-wide default provider is needed and the run-time panic of "two providers, no default" cannot occur.
+rustls = { version = "0.23", default-features = false, features = ["aws-lc-rs", "std", "tls12"] }
+# Not used directly. It only switches on `prebuilt-nasm` (checked in aws-lc-rs 1.19.0, which forwards it to
+# aws-lc-sys 0.47.0), so that aws-lc-sys builds on x86_64-pc-windows-msvc without NASM installed.
+aws-lc-rs = { version = "1", features = ["prebuilt-nasm"] }
+# The root certificates of the operating system for MQTT over TLS.
+rustls-native-certs = "0.8"
+# The async mutex that serialises the renewal of the REST session, channels and timers of the MQTT connection
+# and of the client.
+tokio = { version = "1", features = ["sync", "rt", "time", "macros"] }
+url = "2"
+uuid = { version = "1", features = ["serde", "v4"] }
+
+[dev-dependencies]
+# Broker inside the test process.
+rumqttd = { version = "0.20", default-features = false }
+# Test certificates, signed with aws-lc-rs like everything else.
+rcgen = { version = "0.14", default-features = false, features = ["crypto", "pem", "aws_lc_rs"] }
+tempfile = "3"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "io-util", "time", "sync"] }
+# TLS in front of the test broker (no provider feature: the config is built with an explicit provider).
+tokio-rustls = { version = "0.26", default-features = false, features = ["tls12"] }
+wiremock = "0.6"

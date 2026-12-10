@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Main window. The frontend only calls the app's own commands and receives events over a channel; the file dialog is opened from Rust, so no plugin permission is granted.",
+  "windows": ["main"],
+  "permissions": []
+}
