@@ -26,7 +26,7 @@ class CppDigitalTwinRecipe(ConanFile):
     exports_sources = "CMakeLists.txt", "CppDigitalTwin/*"
 
     def requirements(self):
-        self.requires("boost/[>=1.86.0 <2]")
+        self.requires("boost/[>=1.86.0 <2]", force = True)
         self.requires("libcurl/[>=8.4.0 <9]")
         self.requires("nlohmann_json/[>=3.11.3 <4]")
         self.requires("paho-mqtt-cpp/1.6.0")
@@ -38,6 +38,7 @@ class CppDigitalTwinRecipe(ConanFile):
         self.requires("openssl/3.6.5")
         self.requires("libpqxx/8.0.2")
         self.requires("mlpack/4.4.0")
+        self.requires("drogon/1.9.14")
 
 
         if self.options.with_client and self.settings.os == "Linux":

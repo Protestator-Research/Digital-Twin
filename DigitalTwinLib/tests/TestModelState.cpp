@@ -1221,7 +1221,11 @@ namespace {
 				if (!value.empty())
 					value += ",";
 				value += "127.0.0.1,localhost";
+#ifdef _WIN32
+				_putenv_s(name, value.c_str());
+#else
 				setenv(name, value.c_str(), 1);
+#endif
 			}
 			return true;
 		}();
