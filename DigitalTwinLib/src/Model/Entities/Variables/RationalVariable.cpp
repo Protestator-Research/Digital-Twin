@@ -29,9 +29,9 @@ namespace DigitalTwin::Model
 		Value = value;
 	}
 
-	IVariable* RationalVariable::copy()
+	std::unique_ptr<IVariable> RationalVariable::copy()
 	{
-		return new RationalVariable(Name, Value);
+		return std::make_unique<RationalVariable>(Name, Value);
 	}
 
 	std::string RationalVariable::getType()

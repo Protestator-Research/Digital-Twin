@@ -17,24 +17,6 @@ namespace DigitalTwin::Model {
 
     }
 
-    Component::~Component() {
-        for(const auto & elem : ComponentMap)
-            delete elem.second;
-
-        ComponentMap.clear();
-
-        for(const auto & elem : Controllables)
-            delete elem.second;
-
-        Controllables.clear();
-
-        for(const auto & elem : Measurables)
-            delete elem.second;
-
-        Measurables.clear();
-
-    }
-
     void Component::appendPort(Port* port)
     {
         PortMap.insert(std::make_pair(port->getName(), port));
@@ -162,31 +144,31 @@ namespace DigitalTwin::Model {
         return returnValue;
     }
 
-    Component* Component::instantiate(std::string name)
+    Component* Component::instantiate(std::string name, ElementOwner& owner)
     {
         CopyList copies;
-        const auto comp = instantiateInto(name, copies);
+        const auto comp = instantiateInto(name, copies, owner);
 
         // Second pass, after every copy of the subtree is known: an argument that is itself copied is replaced
         // regardless of the order in which the variables were visited.
         std::map<IVariable*, IVariable*> replacements(copies.begin(), copies.end());
         for (const auto& [original, copy] : copies)
             if (const auto invocation = original->getFunctionInvovation())
-                copy->setFunctionInvocation(invocation->rebind(replacements, copy));
+                copy->setFunctionInvocation(owner.adopt(invocation->rebind(replacements, copy)));
 
         return comp;
     }
 
-    Component* Component::instantiateInto(std::string name, CopyList& copies)
+    Component* Component::instantiateInto(std::string name, CopyList& copies, ElementOwner& owner)
     {
-        auto comp = new Component(name);
+        auto comp = owner.create<Component>(name);
 
         for (const auto& [comp_name, component] : ComponentMap)
-            comp->appendComponent(component->instantiateInto(comp_name, copies));
+            comp->appendComponent(component->instantiateInto(comp_name, copies, owner));
 
         for (auto [_, controllable] : Controllables)
         {
-            const auto copy = controllable->copy();
+            const auto copy = owner.adopt(controllable->copy());
             copies.emplace_back(controllable, copy);
             comp->appendControllable(copy);
         }
@@ -200,7 +182,7 @@ namespace DigitalTwin::Model {
                 comp->appendMeasurable(measurable);
                 continue;
             }
-            const auto copy = measurable->copy();
+            const auto copy = owner.adopt(measurable->copy());
             copies.emplace_back(measurable, copy);
             comp->appendMeasurable(copy);
         }

@@ -11,6 +11,7 @@
 #include <utility>
 
 #include "ICollectionType.h"
+#include "ElementOwner.h"
 #include "../../cpp_digital_twin_lib_global.h"
 
 
@@ -30,7 +31,8 @@ namespace DigitalTwin::Model {
          */
         explicit Component(std::string name);
 
-        ~Component() override;
+        /** Destroys nothing: the children are owned by the ElementOwner of the model, see ElementOwner.h. */
+        ~Component() override = default;
 
         void appendPort(Port* port) override;
         void appendComponent(Component* component) override;
@@ -59,14 +61,14 @@ namespace DigitalTwin::Model {
          * Creates an instance of this part definition. Controllables and measurables that have a function invocation
          * are copied and get their own invocation, bound to the copies of the arguments (regardless of the
          * order in which the variables are visited; an argument may also live in a nested part). Everything else (measurables without function, attributes) is
-         * shared with the definition.
+         * shared with the definition. The instance and everything that is created for it belong to `owner`.
          */
-        Component* instantiate(std::string name);
+        Component* instantiate(std::string name, ElementOwner& owner);
 
     private:
         using CopyList = std::vector<std::pair<IVariable*, IVariable*>>;
         /** Builds the instance and records every (original, copy) pair of the whole subtree in copies; no rebinding. */
-        Component* instantiateInto(std::string name, CopyList& copies);
+        Component* instantiateInto(std::string name, CopyList& copies, ElementOwner& owner);
     };
 }
 

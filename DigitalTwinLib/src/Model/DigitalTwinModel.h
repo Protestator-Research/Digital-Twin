@@ -8,6 +8,8 @@
 #include <vector>
 #include <string>
 #include <map>
+#include <memory>
+#include <utility>
 #include <any>
 #include <chrono>
 #include <functional>
@@ -16,9 +18,9 @@
 
 #include "../cpp_digital_twin_lib_global.h"
 #include "Entities/Variables/Variable.hpp"
-#include <sysmlv2/service/implementation/InstanceManager.h>
 
 #include "Entities/ElementType.h"
+#include "Entities/ElementOwner.h"
 #include "MQTT/entities/values/ValueEntity.h"
 #include "State/StateTypes.h"
 
@@ -69,7 +71,7 @@ namespace DigitalTwin::Model {
 		DigitalTwinModel() = delete;
 		explicit DigitalTwinModel(std::shared_ptr<SysMLv2::REST::DigitalTwin> digitalTwin, DigitalTwinManager* manager);
 		virtual ~DigitalTwinModel();
-		// The model owns the observers of its variables and raw pointers into its tree.
+		// The model owns its elements (Elements) and the observer of its variables; pointers into the tree are handed out.
 		DigitalTwinModel(const DigitalTwinModel&) = delete;
 		DigitalTwinModel& operator=(const DigitalTwinModel&) = delete;
 
@@ -168,15 +170,30 @@ namespace DigitalTwin::Model {
 
 
 		std::shared_ptr<SysMLv2::REST::DigitalTwin> DigitalTwin;
-		std::vector<std::shared_ptr<KerML::Entities::Element>> DigitalTwinModelElements;
-		std::vector<std::shared_ptr<KerML::Entities::Element>> RootElements;
 		[[maybe_unused]] DigitalTwinManager* Manager;
 		std::map<std::string, Component*> ComponentMap;
 		std::map<std::string, Package*> PackageMap;
 		std::map<std::string, Port*> PortMap;
 		std::function<void()> UpdateModelFunction;
-		SysMLv2::API::InstanceManager* Instance;
-		StateTracking* Tracking = nullptr;
+		/**
+		 * Owns every element of the model: the tree below the maps above, the instances of component definitions,
+		 * the function invocations and the linked arguments of registered functions. All pointers between the
+		 * elements (and the maps above) do not own.
+		 */
+		ElementOwner Elements;
+
+		/**
+		 * The functions that registerFunction created and are the invocation of a variable, each with its links
+		 * (linked model variable, argument of the function). A new registration for the same return variable
+		 * removes the old function with the help of this.
+		 */
+		std::map<Function*, std::vector<std::pair<IVariable*, IVariable*>>> RegisteredFunctions;
+
+		/** Removes a function that registerFunction created: its links, its arguments and the function itself. */
+		void removeRegisteredFunction(Function* function);
+
+		// Declared after Elements: it is destroyed first and removes itself from the variables while they still exist.
+		std::unique_ptr<StateTracking> Tracking;
 	};
 }
 

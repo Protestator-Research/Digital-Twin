@@ -28,7 +28,9 @@
 #include "ModelBlocks.h"
 #include <algorithm>
 #include <cmath>
+#include <mutex>
 #include <stdexcept>
+#include <sysmlv2/service/implementation/InstanceManager.h>
 
 #include "Entities/IDigitalTwinElement.h"
 #include "Entities/ICollectionType.h"
@@ -83,6 +85,33 @@ namespace {
 #pragma pop_macro("IN")
 }
 
+namespace {
+	/**
+	 * The SysML parser of all models of the process.
+	 *
+	 * An InstanceManager of its own per model loaded the standard library again for every model (about 1.5 s in a
+	 * debug build) and, with sysmllib 2611.1, did not give its memory back when it was destroyed: about 50 MB per
+	 * model that was built. One parser that keeps the standard library (setReuseStandardLibrary) loads it once; a
+	 * further model then costs some ten milliseconds and leaves about 1 kB behind.
+	 *
+	 * The differences of that mode are described at InstanceManager::setReuseStandardLibrary: the standard library
+	 * never binds to a package of the model, and a model that defines a root package with the name of a loaded
+	 * standard library package makes the parser load the library anew (with the cost above).
+	 */
+	struct SharedModelParser {
+		std::mutex Mutex;   // the parser is not thread safe, and models are built on several threads
+		SysMLv2::API::InstanceManager Instance;
+
+		SharedModelParser() { Instance.setReuseStandardLibrary(true); }
+	};
+
+	SharedModelParser& sharedModelParser()
+	{
+		static SharedModelParser parser;
+		return parser;
+	}
+}
+
 namespace DigitalTwin::Model {
 
 	DigitalTwinModel::DigitalTwinModel(std::shared_ptr<SysMLv2::REST::DigitalTwin> digitalTwin, DigitalTwinManager* manager) :
@@ -90,19 +119,17 @@ namespace DigitalTwin::Model {
 		Manager(manager),
 		UpdateModelFunction([] {})
 	{
-		Instance = new SysMLv2::API::InstanceManager();
+		// A failing build leaves nothing behind: the members that exist already are destroyed with what they own.
 		generateDigitalTwinBackend();
 	}
 
-	DigitalTwinModel::~DigitalTwinModel() {
-		delete Tracking;   // removes the observers from the variables
-		delete Instance;
-	}
+	// Tracking goes first (it removes the observers from the variables), then the elements, see the header.
+	DigitalTwinModel::~DigitalTwinModel() = default;
 
 	StateTracking& DigitalTwinModel::stateTracking()
 	{
 		if (!Tracking)
-			Tracking = new StateTracking(walkModelTree(PackageMap, ComponentMap, PortMap));
+			Tracking = std::make_unique<StateTracking>(walkModelTree(PackageMap, ComponentMap, PortMap));
 		return *Tracking;
 	}
 
@@ -320,10 +347,13 @@ namespace DigitalTwin::Model {
 		// Only the TextualRepresentations that contain code, in document order. Other elements (Package, memberships) are skipped.
 		const std::string completeModel = assembleModelCode(elements);
 
-		Instance->parseModel(completeModel);
-		DigitalTwinModelElements = Instance->getElements();
+		// The SysML elements are needed only while the tree is built (it copies what it needs), and the next model
+		// replaces them in the parser: the lock is held for both steps. The download above runs without it.
+		auto& parser = sharedModelParser();
+		const std::lock_guard lock(parser.Mutex);
+		parser.Instance.parseModel(completeModel);
 
-		generateDigitalTwinModelRecursively(Instance->getRootNamespace(), nullptr);
+		generateDigitalTwinModelRecursively(parser.Instance.getRootNamespace(), nullptr);
 	}
 
 	void DigitalTwinModel::generateDigitalTwinModelRecursively(const std::shared_ptr<KerML::Entities::Element>& element, ICollectionType* parent)
@@ -387,7 +417,7 @@ namespace DigitalTwin::Model {
 
 		if ((package) && (!partDefintion))
 		{
-			auto newParent = new Package(package->declaredName().value());
+			auto newParent = Elements.create<Package>(package->declaredName().value());
 			storePackageInModel(parent, newParent);
 			for (const auto& elem : package->ownedElements())
 			{
@@ -398,7 +428,7 @@ namespace DigitalTwin::Model {
 
 		if (partDefintion)
 		{
-			auto newParent = new Component(element->declaredName().value());
+			auto newParent = Elements.create<Component>(element->declaredName().value());
 			storeComponentInModel(parent, newParent);
 			for (const auto& elem : element->ownedElements())
 			{
@@ -410,7 +440,7 @@ namespace DigitalTwin::Model {
 		auto function = std::dynamic_pointer_cast<KerML::Entities::Function>(element);
 		if (function)
 		{
-			auto newParent = new Function(element->declaredName().value());
+			auto newParent = Elements.create<Function>(element->declaredName().value());
 			storeFunctionInModel(parent, newParent);
 			for (const auto& elem : element->ownedElements())
 			{
@@ -425,7 +455,7 @@ namespace DigitalTwin::Model {
 						newParent->appendParameterName(elem->declaredName().value());
 				}
 				else if (!newParent->getReturnVariable())
-					newParent->setReturnVariable(new RealVariable("Return"));
+					newParent->setReturnVariable(Elements.create<RealVariable>("Return"));
 			}
 			return;
 		}
@@ -465,7 +495,7 @@ namespace DigitalTwin::Model {
 							if (!definition)
 								std::cerr << "Function " << qualifiedName << " invoked by variable " << variable->getName()
 								<< " is not (yet) part of the model, the variable gets no function topic." << std::endl;
-							const auto invokedFunction = definition ? definition->invocate() : nullptr;
+							const auto invokedFunction = definition ? Elements.adopt(definition->invocate()) : nullptr;
 							if (invokedFunction) {
 								for (const auto& arg : invocationExpression->argument())
 								{
@@ -511,7 +541,7 @@ namespace DigitalTwin::Model {
 		const auto& occurrence = std::dynamic_pointer_cast<SysMLv2::Entities::OccurrenceUsage>(element);
 		if (occurrence)
 		{
-			dynamic_cast<Package*>(parent)->instantiateComponent(occurrence->declaredName().value(), occurrence->type().front()->declaredName().value());
+			dynamic_cast<Package*>(parent)->instantiateComponent(occurrence->declaredName().value(), occurrence->type().front()->declaredName().value(), Elements);
 			return;
 		}
 	}
@@ -524,29 +554,29 @@ namespace DigitalTwin::Model {
 			switch (getTypeOfSysMLType(attribute->attributeDefinition().front()))
 			{
 			case BOOLEAN:
-				variable = new BooleanVariable(attribute->declaredName().value());
+				variable = Elements.create<BooleanVariable>(attribute->declaredName().value());
 				break;
 			case STRING:
-				variable = new StringVariable(attribute->declaredName().value());
+				variable = Elements.create<StringVariable>(attribute->declaredName().value());
 				break;
 			case COMPLEX:
-				variable = new ComplexVariable(attribute->declaredName().value());
+				variable = Elements.create<ComplexVariable>(attribute->declaredName().value());
 				break;
 			case REAL:
-				variable = new RealVariable(attribute->declaredName().value());
+				variable = Elements.create<RealVariable>(attribute->declaredName().value());
 				break;
 			case RATIONAL:
-				variable = new RationalVariable(attribute->declaredName().value());
+				variable = Elements.create<RationalVariable>(attribute->declaredName().value());
 				break;
 			case INTEGER:
-				variable = new IntegerVariable(attribute->declaredName().value());
+				variable = Elements.create<IntegerVariable>(attribute->declaredName().value());
 				break;
 			case NATURAL:
 				//variable = new NaturalVariable(attribute->declaredName().value());
-				variable = new IntegerVariable(attribute->declaredName().value());
+				variable = Elements.create<IntegerVariable>(attribute->declaredName().value());
 				break;
 			case POSITIVE:
-				variable = new PositiveVariable(attribute->declaredName().value());
+				variable = Elements.create<PositiveVariable>(attribute->declaredName().value());
 				break;
 			case NA:
 			default:
@@ -566,7 +596,7 @@ namespace DigitalTwin::Model {
 			if (subclassification->general()->declaredName().has_value())
 			{
 				if (subclassification->general()->declaredName().value() == "ScalarQuantityValue")
-					variable = new RealVariable(attribute->declaredName().value());
+					variable = Elements.create<RealVariable>(attribute->declaredName().value());
 			}
 		}
 		return variable;
@@ -583,29 +613,29 @@ namespace DigitalTwin::Model {
 				switch (getTypeOfSysMLType(featureType->declaredName().value()))
 				{
 				case BOOLEAN:
-					variable = new BooleanVariable(feature->declaredName().value());
+					variable = Elements.create<BooleanVariable>(feature->declaredName().value());
 					break;
 				case STRING:
-					variable = new StringVariable(feature->declaredName().value());
+					variable = Elements.create<StringVariable>(feature->declaredName().value());
 					break;
 				case COMPLEX:
-					variable = new ComplexVariable(feature->declaredName().value());
+					variable = Elements.create<ComplexVariable>(feature->declaredName().value());
 					break;
 				case REAL:
-					variable = new RealVariable(feature->declaredName().value());
+					variable = Elements.create<RealVariable>(feature->declaredName().value());
 					break;
 				case RATIONAL:
-					variable = new RationalVariable(feature->declaredName().value());
+					variable = Elements.create<RationalVariable>(feature->declaredName().value());
 					break;
 				case INTEGER:
-					variable = new IntegerVariable(feature->declaredName().value());
+					variable = Elements.create<IntegerVariable>(feature->declaredName().value());
 					break;
 				case NATURAL:
 					//variable = new NaturalVariable(feature->declaredName().value());
-					variable = new IntegerVariable(feature->declaredName().value());
+					variable = Elements.create<IntegerVariable>(feature->declaredName().value());
 					break;
 				case POSITIVE:
-					variable = new PositiveVariable(feature->declaredName().value());
+					variable = Elements.create<PositiveVariable>(feature->declaredName().value());
 					break;
 				case NA:
 				default:
@@ -884,7 +914,17 @@ namespace DigitalTwin::Model {
 				throw DigitalTwinAddressException();
 			}
 
-			auto function = new Function(functionName);
+			// The return variable may carry a function of an earlier registration (a client that connects again
+			// registers again): it is removed, otherwise every registration would leave a function and its
+			// arguments behind, and the linked variables would keep feeding them.
+			if (const auto previous = returnVariable->getFunctionInvovation(); previous && RegisteredFunctions.contains(previous))
+			{
+				returnVariable->setFunctionInvocation(nullptr);
+				removeRegisteredFunction(previous);
+			}
+
+			auto function = Elements.create<Function>(functionName);
+			auto& links = RegisteredFunctions[function];
 
 			for (const auto& [parameterName, linkedArgument] : linkedArguments)
 			{
@@ -893,28 +933,28 @@ namespace DigitalTwin::Model {
 				switch (getTypeOfInternalType(linkedArgument->getType()))
 				{
 				case BOOLEAN:
-					argument = new BooleanVariable(parameterName);
+					argument = Elements.create<BooleanVariable>(parameterName);
 					break;
 				case STRING:
-					argument = new StringVariable(parameterName);
+					argument = Elements.create<StringVariable>(parameterName);
 					break;
 				case COMPLEX:
-					argument = new ComplexVariable(parameterName);
+					argument = Elements.create<ComplexVariable>(parameterName);
 					break;
 				case REAL:
-					argument = new RealVariable(parameterName);
+					argument = Elements.create<RealVariable>(parameterName);
 					break;
 				case RATIONAL:
-					argument = new RationalVariable(parameterName);
+					argument = Elements.create<RationalVariable>(parameterName);
 					break;
 				case INTEGER:
-					argument = new IntegerVariable(parameterName);
+					argument = Elements.create<IntegerVariable>(parameterName);
 					break;
 				case NATURAL:
-					argument = new IntegerVariable(parameterName);
+					argument = Elements.create<IntegerVariable>(parameterName);
 					break;
 				case POSITIVE:
-					argument = new PositiveVariable(parameterName);
+					argument = Elements.create<PositiveVariable>(parameterName);
 					break;
 				case NA:
 				default:
@@ -932,6 +972,7 @@ namespace DigitalTwin::Model {
 					// Start with the current value; otherwise the payload carries the default until the linked variable changes.
 					argument->setStateValue(linkedArgument->getStateValue());
 					linkedArgument->addLinkToVariable(argument);
+					links.emplace_back(linkedArgument, argument);
 				}
 				
 				function->appendParameter(argument);
@@ -948,6 +989,23 @@ namespace DigitalTwin::Model {
 		}
 
 		return modelDelta;
+	}
+
+	void DigitalTwinModel::removeRegisteredFunction(Function* function)
+	{
+		const auto registered = RegisteredFunctions.find(function);
+		if (registered == RegisteredFunctions.end())
+			return;
+		// The arguments are private to the function: only the linked variable and the function point at them.
+		for (const auto& [linkedVariable, argument] : registered->second)
+		{
+			linkedVariable->removeLinkToVariable(argument);
+			Elements.destroy(argument);
+		}
+		RegisteredFunctions.erase(registered);
+		if (Tracking)
+			Tracking->forget(function);
+		Elements.destroy(function);
 	}
 
 	Component* DigitalTwinModel::getComponentWithAddress(std::string address) {

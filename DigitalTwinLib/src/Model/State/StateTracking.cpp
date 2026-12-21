@@ -1,6 +1,7 @@
 #include "StateTracking.h"
 
 #include <algorithm>
+#include <iterator>
 
 namespace DigitalTwin::Model {
 	StateTracking::StateTracking(std::vector<ModelTreeEntry> entries) : Entries(std::move(entries))
@@ -93,6 +94,13 @@ namespace DigitalTwin::Model {
 		delivered.clear();
 		if (std::find(Triggered.begin(), Triggered.end(), &function) == Triggered.end())
 			Triggered.push_back(&function);
+	}
+
+	void StateTracking::forget(const Function* function)
+	{
+		Triggered.erase(std::remove(Triggered.begin(), Triggered.end(), function), Triggered.end());
+		for (auto entry = Delivered.begin(); entry != Delivered.end();)
+			entry = entry->first == function ? Delivered.erase(entry) : std::next(entry);
 	}
 
 	std::vector<StateTracking::TriggeredFunction> StateTracking::collectTriggeredFunctions() const

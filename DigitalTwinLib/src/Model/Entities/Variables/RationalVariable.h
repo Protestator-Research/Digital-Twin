@@ -19,7 +19,7 @@ namespace DigitalTwin::Model
         explicit RationalVariable(std::string name, const boost::rational<long>& value);
     	virtual ~RationalVariable() = default;
     	
-    	IVariable* copy() override;
+    	std::unique_ptr<IVariable> copy() override;
         std::string getType() override;
 
         ValueType getValueType() const override;

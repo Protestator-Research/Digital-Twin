@@ -64,9 +64,9 @@ namespace DigitalTwin::Model
 		return true;
 	}
 
-	IVariable* ComplexVariable::copy()
+	std::unique_ptr<IVariable> ComplexVariable::copy()
 	{
-		return new ComplexVariable(Name, Value);
+		return std::make_unique<ComplexVariable>(Name, Value);
 	}
 
 	std::string ComplexVariable::getType()

@@ -23,9 +23,9 @@ namespace DigitalTwin::Model
 		Value = value;
 	}
 
-	IVariable* PositiveVariable::copy()
+	std::unique_ptr<IVariable> PositiveVariable::copy()
 	{
-		return new PositiveVariable(Name, Value);
+		return std::make_unique<PositiveVariable>(Name, Value);
 	}
 
 	unsigned int PositiveVariable::getValue() const

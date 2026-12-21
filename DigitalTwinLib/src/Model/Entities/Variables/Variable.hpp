@@ -6,6 +6,7 @@
 #define DIGITALTWIN_VARIABLE_H
 
 #include <algorithm>
+#include <memory>
 #include <vector>
 #include <boost/hana/value.hpp>
 
@@ -53,6 +54,12 @@ namespace DigitalTwin::Model {
             LinkedVariables.push_back(variable);
         }
 
+        /** Ends a link made by addLinkToVariable: the variable no longer receives the values of this one. */
+        void removeLinkToVariable(const IVariable* variable)
+        {
+            LinkedVariables.erase(std::remove(LinkedVariables.begin(), LinkedVariables.end(), variable), LinkedVariables.end());
+        }
+
         /**
          * Registers a function that receives a delivery whenever the value of this variable changes (the variable is
          * an argument of it). nullptr and functions that are already registered are ignored. Not owned.
@@ -71,7 +78,7 @@ namespace DigitalTwin::Model {
             return TriggeredFunctions;
         }
 
-        virtual IVariable* copy() = 0;
+        virtual std::unique_ptr<IVariable> copy() = 0;
 
         virtual std::string getType() = 0;
 

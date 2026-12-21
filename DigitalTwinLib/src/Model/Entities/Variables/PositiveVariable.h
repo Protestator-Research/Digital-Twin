@@ -17,7 +17,7 @@ namespace DigitalTwin::Model
 
         virtual ~PositiveVariable() noexcept override = default;
         
-    	IVariable* copy() override;
+    	std::unique_ptr<IVariable> copy() override;
         
         unsigned int getValue() const;
         void setValue(const unsigned int& value);

@@ -56,9 +56,9 @@ namespace DigitalTwin::Model
 		return Value;
 	}
 
-	IVariable* IntegerVariable::copy()
+	std::unique_ptr<IVariable> IntegerVariable::copy()
 	{
-		return new IntegerVariable(Name, Value);
+		return std::make_unique<IntegerVariable>(Name, Value);
 	}
 
 	std::string IntegerVariable::getType()

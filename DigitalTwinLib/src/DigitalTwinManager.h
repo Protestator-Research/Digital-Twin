@@ -56,6 +56,7 @@ namespace DigitalTwin {
          * Opens a digital twin: creates its model, subscribes to the topics of its variables and announces the
          * twin to the server (connectToTwin). A twin that is already open is not created again, the existing model
          * is returned (nothing is sent: the server would reload the twin and publish the initial values again).
+         * The manager owns the model: the pointer is valid until the manager is destroyed.
          */
         DigitalTwin::Model::DigitalTwinModel* addDigitalTwinAndCreateModel(std::shared_ptr<SysMLv2::REST::DigitalTwin> digitalTwin);
 
@@ -118,7 +119,10 @@ namespace DigitalTwin {
 
         // Protects DigitalTwinModelMap, downloads for different twins may run in parallel.
         std::mutex DigitalTwinModelMapMutex;
-        std::map<boost::uuids::uuid, Model::DigitalTwinModel*> DigitalTwinModelMap;
+        std::map<boost::uuids::uuid, std::unique_ptr<Model::DigitalTwinModel>> DigitalTwinModelMap;
+        // Models of twins that could not be opened completely: some subscriptions still point at them and cannot be
+        // taken back, so they live as long as the manager. Protected by DigitalTwinModelMapMutex.
+        std::vector<std::unique_ptr<Model::DigitalTwinModel>> AbandonedModels;
         // Serialized connectToTwin request per opened twin (see announceOpenTwins), also protected by DigitalTwinModelMapMutex.
         std::map<boost::uuids::uuid, std::string> TwinAnnouncements;
 

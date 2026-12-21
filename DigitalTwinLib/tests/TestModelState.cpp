@@ -25,6 +25,7 @@
 #include "MQTT/entities/values/RealValueEntity.h"
 #include "Model/DigitalTwinModel.h"
 #include "Model/Entities/Component.h"
+#include "Model/Entities/ElementOwner.h"
 #include "Model/Entities/Function.h"
 #include "Model/Entities/Package.h"
 #include "Model/Entities/Port.h"
@@ -304,6 +305,7 @@ namespace {
 	}
 
 	TEST(VariableObserver, RemovedObserverIsNotCalledAndCopyHasNone) {
+		ElementOwner owner;
 		RecordingObserver observer;
 		RealVariable a("a", 1.0);
 		a.setObserver(&observer);
@@ -323,21 +325,21 @@ namespace {
 	 *   Pkg: measurable pm, controllable pc, attribute pa; component definition Def (measurable temp, controllable set,
 	 *        attribute label); instances i1 and i2 of Def.
 	 *   Root: measurable x, nested component Sub (measurable y, attribute note), port P (attribute pp).
-	 * Nothing is deleted: Component's destructor deletes the measurables that Component::instantiate shares, which
-	 * would be a double free.
+	 * Everything belongs to Owner, like the elements of a DigitalTwinModel belong to its ElementOwner.
 	 */
 	struct Fixture {
+		ElementOwner Owner;   // first: the members below are created by it
 		Package Pkg{"Pkg"};
-		Component* Root = new Component("Root");
-		Component* Sub = new Component("Sub");
-		Port* P = new Port("P");
-		RealVariable* PM = new RealVariable("pm");
-		IntegerVariable* PC = new IntegerVariable("pc");
-		StringVariable* PA = new StringVariable("pa");
-		RealVariable* X = new RealVariable("x");
-		RealVariable* Y = new RealVariable("y");
-		StringVariable* Note = new StringVariable("note");
-		StringVariable* PP = new StringVariable("pp");
+		Component* Root = Owner.create<Component>("Root");
+		Component* Sub = Owner.create<Component>("Sub");
+		Port* P = Owner.create<Port>("P");
+		RealVariable* PM = Owner.create<RealVariable>("pm");
+		IntegerVariable* PC = Owner.create<IntegerVariable>("pc");
+		StringVariable* PA = Owner.create<StringVariable>("pa");
+		RealVariable* X = Owner.create<RealVariable>("x");
+		RealVariable* Y = Owner.create<RealVariable>("y");
+		StringVariable* Note = Owner.create<StringVariable>("note");
+		StringVariable* PP = Owner.create<StringVariable>("pp");
 
 		std::map<std::string, Package*> Packages;
 		std::map<std::string, Component*> Components;
@@ -348,13 +350,13 @@ namespace {
 			Pkg.appendMeasurable(PM);
 			Pkg.appendControllable(PC);
 			Pkg.appendAttribute(PA);
-			auto* definition = new Component("Def");
-			definition->appendMeasurable(new RealVariable("temp"));
-			definition->appendControllable(new IntegerVariable("set"));
-			definition->appendAttribute(new StringVariable("label"));
+			auto* definition = Owner.create<Component>("Def");
+			definition->appendMeasurable(Owner.create<RealVariable>("temp"));
+			definition->appendControllable(Owner.create<IntegerVariable>("set"));
+			definition->appendAttribute(Owner.create<StringVariable>("label"));
 			Pkg.appendComponent(definition);
-			Pkg.instantiateComponent("i1", "Def");
-			Pkg.instantiateComponent("i2", "Def");
+			Pkg.instantiateComponent("i1", "Def", Owner);
+			Pkg.instantiateComponent("i2", "Def", Owner);
 
 			Root->appendMeasurable(X);
 			Sub->appendMeasurable(Y);
@@ -454,9 +456,10 @@ namespace {
 	}
 
 	TEST(ModelTree, FirstElementWinsOnAPathCollision) {
+		ElementOwner owner;
 		Component root("C");
-		auto* controllable = new IntegerVariable("v");
-		auto* measurable = new RealVariable("v");
+		auto* controllable = owner.create<IntegerVariable>("v");
+		auto* measurable = owner.create<RealVariable>("v");
 		root.appendControllable(controllable);
 		root.appendMeasurable(measurable);
 		std::map<std::string, Component*> components{{"C", &root}};
@@ -621,10 +624,10 @@ namespace {
 
 	/**
 	 * Verify(x, y) with return variable Pkg/pm, built like the model builder does it: the arguments are the model
-	 * variables Root/x and Root/Sub/y themselves. The function is leaked on purpose, like the fixture.
+	 * variables Root/x and Root/Sub/y themselves.
 	 */
 	struct FunctionFixture : Fixture {
-		Function* Verify = new Function("Verify");
+		Function* Verify = Owner.create<Function>("Verify");
 
 		FunctionFixture()
 		{
@@ -666,10 +669,11 @@ namespace {
 	}
 
 	TEST(FunctionTrigger, ChangeThroughLinkedVariableTriggers) {
+		ElementOwner owner;
 		// Shape of registerFunction: the function takes new variables that are linked to the model variable.
 		FunctionFixture f;
-		auto* registered = new Function("Registered");
-		auto* argument = new RealVariable("arg");
+		auto* registered = owner.create<Function>("Registered");
+		auto* argument = owner.create<RealVariable>("arg");
 		f.X->addLinkToVariable(argument);
 		registered->appendParameterName("arg");
 		registered->appendParameter(argument);
@@ -790,8 +794,9 @@ namespace {
 	}
 
 	TEST(FunctionTrigger, FunctionWithAnUnresolvedArgumentNeverFires) {
+		ElementOwner owner;
 		FunctionFixture f;
-		auto* unresolved = new Function("Unresolved");
+		auto* unresolved = owner.create<Function>("Unresolved");
 		unresolved->appendParameter(f.X);
 		unresolved->appendParameter(nullptr);
 		unresolved->setReturnVariable(f.PC);
@@ -806,8 +811,9 @@ namespace {
 	}
 
 	TEST(FunctionTrigger, FunctionWithoutArgumentsNeverFires) {
+		ElementOwner owner;
 		FunctionFixture f;
-		auto* none = new Function("None");
+		auto* none = owner.create<Function>("None");
 		none->setReturnVariable(f.PC);
 		f.PC->setFunctionInvocation(none);
 		StateTracking tracking(f.walk());
@@ -819,8 +825,9 @@ namespace {
 	}
 
 	TEST(FunctionTrigger, SameVariableForTwoParametersFiresOnOneChange) {
+		ElementOwner owner;
 		FunctionFixture f;
-		auto* twice = new Function("Twice");
+		auto* twice = owner.create<Function>("Twice");
 		twice->appendParameter(f.X);
 		twice->appendParameter(f.X);
 		twice->setReturnVariable(f.PC);
@@ -834,8 +841,9 @@ namespace {
 	}
 
 	TEST(FunctionTrigger, ReturnVariableOfOneFunctionCanBeTheArgumentOfAnother) {
+		ElementOwner owner;
 		FunctionFixture f;
-		auto* next = new Function("Next");
+		auto* next = owner.create<Function>("Next");
 		next->appendParameterName("v");
 		next->appendParameter(f.PM);   // the return variable of Verify
 		next->setReturnVariable(f.PC);
@@ -870,9 +878,10 @@ namespace {
 	}
 
 	TEST(FunctionTrigger, ReturnVariableOutsideTheTreeIsSkipped) {
+		ElementOwner owner;
 		FunctionFixture f;
-		auto* outside = new RealVariable("outside");   // not part of the tree
-		auto* foreign = new Function("Foreign");
+		auto* outside = owner.create<RealVariable>("outside");   // not part of the tree
+		auto* foreign = owner.create<Function>("Foreign");
 		foreign->appendParameter(f.X);
 		foreign->setReturnVariable(outside);
 		StateTracking tracking(f.walk());
@@ -908,8 +917,9 @@ namespace {
 	}
 
 	TEST(FunctionTrigger, ReplacedInvocationNoLongerFires) {
+		ElementOwner owner;
 		FunctionFixture f;
-		auto* replacement = new Function("Verify");
+		auto* replacement = owner.create<Function>("Verify");
 		replacement->appendParameterName("a");
 		replacement->appendParameter(f.X);
 		replacement->setReturnVariable(f.PM);
@@ -925,20 +935,21 @@ namespace {
 	}
 
 	TEST(FunctionTrigger, InstantiatedComponentsReportTheirOwnCopies) {
+		ElementOwner owner;
 		// F(temp) -> set on a definition; temp is shared by all instances, set is copied with a rebound function.
-		auto* root = new Component("Root");
-		auto* definition = new Component("Def");
-		auto* temp = new RealVariable("temp");
-		auto* set = new IntegerVariable("set");
+		auto* root = owner.create<Component>("Root");
+		auto* definition = owner.create<Component>("Def");
+		auto* temp = owner.create<RealVariable>("temp");
+		auto* set = owner.create<IntegerVariable>("set");
 		definition->appendMeasurable(temp);
 		definition->appendControllable(set);
-		auto* function = new Function("F");
+		auto* function = owner.create<Function>("F");
 		function->appendParameterName("t");
 		function->appendParameter(temp);
 		function->setReturnVariable(set);
 		set->setFunctionInvocation(function);
-		root->appendComponent(definition->instantiate("i1"));
-		root->appendComponent(definition->instantiate("i2"));
+		root->appendComponent(definition->instantiate("i1", owner));
+		root->appendComponent(definition->instantiate("i2", owner));
 
 		StateTracking tracking({walkModelTree({}, {{"Root", root}}, {})});
 		const StateTracking::Scope scope(tracking);
@@ -978,17 +989,18 @@ namespace {
 	}
 
 	TEST(FunctionTrigger, InstantiatedMeasurableWithFunctionIsACopyBoundToTheInstance) {
-		auto* root = new Component("Root");
-		auto* definition = new Component("Def");
-		auto* a = new RealVariable("a");
-		auto* shared = new RealVariable("shared");   // measurable without function
-		auto* s = new RealVariable("s");             // measurable with function
+		ElementOwner owner;
+		auto* root = owner.create<Component>("Root");
+		auto* definition = owner.create<Component>("Def");
+		auto* a = owner.create<RealVariable>("a");
+		auto* shared = owner.create<RealVariable>("shared");   // measurable without function
+		auto* s = owner.create<RealVariable>("s");             // measurable with function
 		definition->appendControllable(a);
 		definition->appendMeasurable(shared);
 		definition->appendMeasurable(s);
-		auto* function = invocationOf(new Function("F"), {a}, s);
-		auto* i1 = definition->instantiate("i1");
-		auto* i2 = definition->instantiate("i2");
+		auto* function = invocationOf(owner.create<Function>("F"), {a}, s);
+		auto* i1 = definition->instantiate("i1", owner);
+		auto* i2 = definition->instantiate("i2", owner);
 		root->appendComponent(i1);
 		root->appendComponent(i2);
 
@@ -1016,22 +1028,23 @@ namespace {
 	}
 
 	TEST(FunctionTrigger, InstantiateRebindsArgumentsDeclaredAfterTheFunctionAndFunctionCarryingMeasurables) {
+		ElementOwner owner;
 		// Variables are visited by name: the controllable "c" has an argument "z" that comes later, and an
 		// argument "m" that is a measurable with a function itself. "x" is a measurable argument that stays shared.
-		auto* root = new Component("Root");
-		auto* definition = new Component("Def");
-		auto* c = new RealVariable("c");
-		auto* z = new RealVariable("z");
-		auto* x = new RealVariable("x");
-		auto* m = new RealVariable("m");
+		auto* root = owner.create<Component>("Root");
+		auto* definition = owner.create<Component>("Def");
+		auto* c = owner.create<RealVariable>("c");
+		auto* z = owner.create<RealVariable>("z");
+		auto* x = owner.create<RealVariable>("x");
+		auto* m = owner.create<RealVariable>("m");
 		definition->appendControllable(c);
 		definition->appendControllable(z);
 		definition->appendMeasurable(m);
 		definition->appendMeasurable(x);
-		invocationOf(new Function("G"), {z}, m);
-		invocationOf(new Function("H"), {z, m, x}, c);
-		auto* i1 = definition->instantiate("i1");
-		auto* i2 = definition->instantiate("i2");
+		invocationOf(owner.create<Function>("G"), {z}, m);
+		invocationOf(owner.create<Function>("H"), {z, m, x}, c);
+		auto* i1 = definition->instantiate("i1", owner);
+		auto* i2 = definition->instantiate("i2", owner);
 		root->appendComponent(i1);
 		root->appendComponent(i2);
 
@@ -1052,16 +1065,17 @@ namespace {
 	}
 
 	TEST(FunctionTrigger, InstantiateRebindsArgumentsInNestedParts) {
-		auto* root = new Component("Root");
-		auto* inner = new Component("Inner");
-		auto* in = new RealVariable("in");
+		ElementOwner owner;
+		auto* root = owner.create<Component>("Root");
+		auto* inner = owner.create<Component>("Inner");
+		auto* in = owner.create<RealVariable>("in");
 		inner->appendControllable(in);
-		auto* outer = new Component("Outer");
+		auto* outer = owner.create<Component>("Outer");
 		outer->appendComponent(inner);
-		auto* out = new RealVariable("out");
+		auto* out = owner.create<RealVariable>("out");
 		outer->appendMeasurable(out);
-		invocationOf(new Function("N"), {in}, out);   // an argument that lives in a nested part
-		auto* instance = outer->instantiate("o");
+		invocationOf(owner.create<Function>("N"), {in}, out);   // an argument that lives in a nested part
+		auto* instance = outer->instantiate("o", owner);
 		root->appendComponent(instance);
 
 		const auto* invocation = instance->getMeasurable("out")->getFunctionInvovation();
@@ -1073,9 +1087,10 @@ namespace {
 	}
 
 	TEST(FunctionTrigger, AttributesAndPortVariablesGetNoFunctionTopic) {
+		ElementOwner owner;
 		FunctionFixture f;
 		for (IVariable* returnVariable : std::vector<IVariable*>{f.Note, f.PP, f.PA}) {
-			auto* function = new Function("G");
+			auto* function = owner.create<Function>("G");
 			function->appendParameterName("a");
 			function->appendParameter(f.X);
 			function->setReturnVariable(returnVariable);
@@ -1424,6 +1439,7 @@ namespace {
 	}
 
 	TEST(FunctionJoinEndToEndSingleArgument, OtherFunctionsDoNotFire) {
+		ElementOwner owner;
 		// The updates of the arguments of Mix are no deliveries for Twice and vice versa.
 		JoinModel join;
 		EXPECT_TRUE(join.Model.updateVariable("Plant/m/a", realPayload(1.0, 1)).functionCalls.empty());
@@ -1463,5 +1479,95 @@ namespace {
 		ASSERT_EQ(first.functionCalls.size(), 1u);
 		EXPECT_DOUBLE_EQ(parameterOf(first.functionCalls[0].second, "p"), 6.0);
 		EXPECT_DOUBLE_EQ(parameterOf(first.functionCalls[0].second, "q"), 5.0);
+	}
+
+	TEST(FunctionJoinEndToEndRegistration, RegisteringAgainReplacesTheFunction) {
+		JoinModel join;
+		ASSERT_NO_FATAL_FAILURE(join.registerBlend());
+		// One argument has delivered to the first registration; that function and its arguments are removed below.
+		ASSERT_TRUE(join.Model.updateVariable("Plant/m/u", realPayload(1.0, 1)).functionCalls.empty());
+		for (int round = 0; round < 3; ++round)
+			ASSERT_NO_FATAL_FAILURE(join.registerBlend());   // a client that connects again registers again
+		// The new function starts without deliveries, and the linked variables feed only its arguments.
+		EXPECT_TRUE(join.Model.updateVariable("Plant/m/v", realPayload(2.0, 2)).functionCalls.empty());
+		const auto fired = join.Model.updateVariable("Plant/m/u", realPayload(3.0, 3));
+		ASSERT_EQ(fired.functionCalls.size(), 1u);
+		EXPECT_EQ(fired.functionCalls[0].first, "Plant/m/w/Blend");
+		EXPECT_DOUBLE_EQ(parameterOf(fired.functionCalls[0].second, "p"), 3.0);
+		EXPECT_DOUBLE_EQ(parameterOf(fired.functionCalls[0].second, "q"), 2.0);
+	}
+
+	TEST(SharedModelParser, ModelsBuiltOnSeveralThreadsAreComplete) {
+		// All models are parsed by one parser of the process (see DigitalTwinModel.cpp); the builds must not mix.
+		JoinModel reference;
+		const auto expected = reference.Model.getModelTree().size();
+		ASSERT_GT(expected, 0u);
+		std::vector<std::size_t> sizes(4, 0);
+		std::vector<std::thread> threads;
+		for (auto& size : sizes)
+			threads.emplace_back([&size] {
+				for (int round = 0; round < 3; ++round) {
+					JoinModel join;
+					size = join.Model.getModelTree().size();
+					if (size == 0)
+						return;
+				}
+			});
+		for (auto& thread : threads)
+			thread.join();
+		for (const auto size : sizes)
+			EXPECT_EQ(size, expected);
+		// The reference model does not depend on the SysML elements of the models that were parsed after it.
+		EXPECT_EQ(reference.Model.getModelTree().size(), expected);
+		EXPECT_TRUE(reference.Model.updateVariable("Plant/m/u", realPayload(1.0, 1)).functionCalls.empty());
+	}
+
+	// ---------------------------------------------------------------------------------------------------------
+	// Ownership
+	// ---------------------------------------------------------------------------------------------------------
+
+	/// Counts its destructions.
+	class CountedElement : public IDigitalTwinElement {
+	public:
+		explicit CountedElement(int& destroyed) : IDigitalTwinElement("counted"), Destroyed(destroyed) {}
+		~CountedElement() override { ++Destroyed; }
+	private:
+		int& Destroyed;
+	};
+
+	TEST(ElementOwner, DestroysWhatItOwnsExactlyOnce) {
+		int destroyed = 0;
+		{
+			ElementOwner owner;
+			auto* first = owner.create<CountedElement>(destroyed);
+			owner.adopt(std::make_unique<CountedElement>(destroyed));
+			EXPECT_EQ(owner.adopt(std::unique_ptr<CountedElement>()), nullptr);
+			EXPECT_EQ(owner.size(), 2u);
+			owner.destroy(first);
+			EXPECT_EQ(destroyed, 1);
+			owner.destroy(first);     // not owned any more: ignored
+			owner.destroy(nullptr);
+			EXPECT_EQ(owner.size(), 1u);
+		}
+		EXPECT_EQ(destroyed, 2);
+	}
+
+	TEST(ElementOwner, ComponentsDoNotDestroyTheVariablesTheyShare) {
+		// A measurable without function is shared by the definition and its instances; the owner destroys it once.
+		ElementOwner owner;
+		auto* definition = owner.create<Component>("Def");
+		auto* shared = owner.create<RealVariable>("shared");
+		definition->appendMeasurable(shared);
+		const auto before = owner.size();
+		{
+			Component local("Local");   // destroyed here, its children stay
+			local.appendMeasurable(shared);
+			local.appendComponent(definition);
+		}
+		auto* instance = definition->instantiate("i", owner);
+		EXPECT_EQ(instance->getMeasurable("shared"), shared);
+		EXPECT_EQ(owner.size(), before + 1);   // only the instance itself was created
+		shared->setValue(1.0);   // still alive
+		EXPECT_DOUBLE_EQ(shared->getValue(), 1.0);
 	}
 }

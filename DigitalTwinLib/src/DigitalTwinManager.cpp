@@ -28,9 +28,8 @@ namespace DigitalTwin {
         IsClient = isClient;
     }
 
-    DigitalTwinManager::~DigitalTwinManager() {
-
-    }
+    // Destroys the models. The MQTT client must be stopped before: its callbacks use them.
+    DigitalTwinManager::~DigitalTwinManager() = default;
 
     void DigitalTwinManager::downloadDigitalTwin(boost::uuids::uuid projectId, boost::uuids::uuid digitalTwinId) {
         try {
@@ -38,10 +37,13 @@ namespace DigitalTwin {
 
             for (auto digitalTwin: digitalTwins)
                 if (digitalTwin->getId() == digitalTwinId) {
-                    auto returnValue = new Model::DigitalTwinModel(digitalTwin, this);
+                    auto model = std::make_unique<Model::DigitalTwinModel>(digitalTwin, this);
+                    Model::DigitalTwinModel* returnValue = model.get();
                     {
                         std::lock_guard lg(DigitalTwinModelMapMutex);
-                        DigitalTwinModelMap.insert(std::make_pair(digitalTwin->getId(), returnValue));
+                        // A twin that is known already keeps its model, the new one is dropped.
+                        if (!DigitalTwinModelMap.try_emplace(digitalTwin->getId(), std::move(model)).second)
+                            continue;
                     }
                     generateMQTTInterface(returnValue);
                 }
@@ -61,7 +63,7 @@ namespace DigitalTwin {
             std::lock_guard lg(DigitalTwinModelMapMutex);
             const auto found = DigitalTwinModelMap.find(twinId);
             if (found != DigitalTwinModelMap.end()) {
-                existingModel = found->second;
+                existingModel = found->second.get();
             }
         }
         // No new announcement. A server with run.twin.reload_on_connect off (the default) republishes the current state of
@@ -70,21 +72,20 @@ namespace DigitalTwin {
         if (existingModel != nullptr)
             return existingModel;
 
-        Model::DigitalTwinModel* returnValue = new Model::DigitalTwinModel(digitalTwin,this);
+        auto model = std::make_unique<Model::DigitalTwinModel>(digitalTwin, this);
+        Model::DigitalTwinModel* const returnValue = model.get();
         DigitalTwin::Communication::DigitalTwinEntity entity(twinId, digitalTwin->owningProject()->getId());
         const std::string announcement = entity.serialize();
-        // Everything that can throw happens before the twin is registered or anything is subscribed.
-        std::vector<std::pair<std::string, std::function<void(std::string, std::string)>>> subscriptions;
-        try {
-            subscriptions = collectVariableSubscriptions(twinId, returnValue);
-        } catch (...) {
-            delete returnValue;
-            throw;
-        }
+        // Everything that can throw happens before the twin is registered or anything is subscribed (the model is
+        // destroyed then).
+        const auto subscriptions = collectVariableSubscriptions(twinId, returnValue);
         size_t knownSubscriptions = 0;
         {
             std::lock_guard lg(DigitalTwinModelMapMutex);
-            DigitalTwinModelMap.insert(std::make_pair(twinId,returnValue));
+            // Another thread opened the same twin meanwhile: its model stays, nothing was subscribed for this one.
+            const auto [entry, inserted] = DigitalTwinModelMap.try_emplace(twinId, std::move(model));
+            if (!inserted)
+                return entry->second.get();
             TwinAnnouncements[twinId] = announcement;
             knownSubscriptions = VariableSubscriptions.size();
             VariableSubscriptions.insert(VariableSubscriptions.end(), subscriptions.begin(), subscriptions.end());
@@ -94,10 +95,13 @@ namespace DigitalTwin {
             for (const auto& subscription : subscriptions)
                 ClientService->subscribe(subscription.first, subscription.second);
         } catch (...) {
-            // The twin is not open: the next click starts again. The model is not deleted, the subscriptions that
-            // were made before the failure still point to it.
+            // The twin is not open: the next click starts again. The model is kept until the manager goes away,
+            // the subscriptions that were made before the failure still point to it.
             std::lock_guard lg(DigitalTwinModelMapMutex);
-            DigitalTwinModelMap.erase(twinId);
+            if (const auto entry = DigitalTwinModelMap.find(twinId); entry != DigitalTwinModelMap.end()) {
+                AbandonedModels.push_back(std::move(entry->second));
+                DigitalTwinModelMap.erase(entry);
+            }
             TwinAnnouncements.erase(twinId);
             VariableSubscriptions.resize(knownSubscriptions);
             throw;
