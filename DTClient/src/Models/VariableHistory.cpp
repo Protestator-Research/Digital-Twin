@@ -5,12 +5,15 @@
 #include "VariableHistory.h"
 
 #include <chrono>
+#include <cstdint>
 #include <cmath>
 #include <limits>
 
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QTimeZone>
+
+#include <nlohmann/json.hpp>
 
 namespace DigitalTwin::Client {
     namespace {
@@ -45,17 +48,110 @@ namespace DigitalTwin::Client {
         }
 
         for (const auto& change : result.changes) {
-            const QString path = QString::fromStdString(change.path);
-            auto& samples = Samples[path];
-            if (static_cast<qsizetype>(samples.size()) >= MaxSamples) {
-                emit oldestSampleAboutToBeDropped(path);
-                samples.pop_front();
-                emit oldestSampleDropped(path);
-            }
-            emit sampleAboutToBeAdded(path);
-            samples.push_back(VariableSample{time, change.value});
-            emit sampleAdded(path);
+            VariableSample sample;
+            sample.Time = time;
+            sample.Value = change.value;
+            push(QString::fromStdString(change.path), std::move(sample));
         }
+        // Calls of functions that were triggered by the changes. A payload that cannot be read is not recorded.
+        for (const auto& call : result.functionCalls) {
+            auto parameters = parseCallPayload(call.second);
+            if (!parameters.has_value())
+                continue;
+            VariableSample sample;
+            sample.Time = time;
+            sample.IsCall = true;
+            sample.Parameters = std::move(*parameters);
+            push(QString::fromStdString(call.first), std::move(sample));
+        }
+    }
+
+    void VariableHistory::push(const QString& path, VariableSample sample) {
+        auto& samples = Samples[path];
+        if (static_cast<qsizetype>(samples.size()) >= MaxSamples) {
+            emit oldestSampleAboutToBeDropped(path);
+            samples.pop_front();
+            emit oldestSampleDropped(path);
+        }
+        sample.Seq = ++LastSeq[path];
+        if (sample.IsCall)
+            CallPaths.insert(path);
+        emit sampleAboutToBeAdded(path);
+        samples.push_back(std::move(sample));
+        emit sampleAdded(path);
+    }
+
+    qint64 VariableHistory::lastSeq(const QString& path) const {
+        return LastSeq.value(path, 0);
+    }
+
+    bool VariableHistory::isCallPath(const QString& path) const {
+        return CallPaths.contains(path);
+    }
+
+    QList<QString> VariableHistory::paths() const {
+        return Samples.keys();
+    }
+
+    std::optional<std::vector<CallParameter>> VariableHistory::parseCallPayload(const std::string& payload) {
+        using json = nlohmann::json;
+        const json document = json::parse(payload, nullptr, false);
+        if (!document.is_object() || !document.contains("parameters") || !document["parameters"].is_array())
+            return std::nullopt;
+        std::vector<CallParameter> parameters;
+        for (const auto& item : document["parameters"]) {
+            if (!item.is_object() || !item.contains("name") || !item["name"].is_string())
+                return std::nullopt;
+            CallParameter parameter;
+            parameter.Name = QString::fromStdString(item["name"].get<std::string>());
+            Model::VariableValue& value = parameter.Value;
+            if (item.contains("real_value") || item.contains("imaginary_value")) {
+                if (!item.contains("real_value") || !item.contains("imaginary_value") ||
+                    !item["real_value"].is_number() || !item["imaginary_value"].is_number())
+                    return std::nullopt;
+                value.type = Model::ValueType::Complex;
+                json complex;
+                complex["imaginaryValue"] = item["imaginary_value"].get<double>();
+                complex["realValue"] = item["real_value"].get<double>();
+                value.json = complex.dump();
+            } else if (item.contains("value")) {
+                const auto& raw = item["value"];
+                if (raw.is_boolean()) {
+                    value.type = Model::ValueType::Boolean;
+                    value.num = raw.get<bool>() ? 1.0 : 0.0;
+                } else if (raw.is_string()) {
+                    const std::string text = raw.get<std::string>();
+                    const auto slash = text.find('/');
+                    bool isFraction = false;
+                    if (slash != std::string::npos) {
+                        bool okNumerator = false;
+                        bool okDenominator = false;
+                        QString::fromStdString(text.substr(0, slash)).trimmed().toLongLong(&okNumerator);
+                        const qlonglong denominator = QString::fromStdString(text.substr(slash + 1)).trimmed().toLongLong(&okDenominator);
+                        isFraction = okNumerator && okDenominator && denominator != 0;
+                    }
+                    value.type = isFraction ? Model::ValueType::Rational : Model::ValueType::String;
+                    value.text = text;
+                } else if (raw.is_number_integer()) {
+                    value.type = Model::ValueType::Integer;
+                    const double approx = raw.is_number_unsigned() ? static_cast<double>(raw.get<std::uint64_t>())
+                                                                   : static_cast<double>(raw.get<std::int64_t>());
+                    if (std::fabs(approx) > 9007199254740992.0)
+                        value.text = raw.dump();   // exact digits
+                    else
+                        value.num = approx;
+                } else if (raw.is_number()) {
+                    value.type = Model::ValueType::Real;
+                    value.num = raw.get<double>();
+                } else {
+                    return std::nullopt;
+                }
+            } else {
+                return std::nullopt;
+            }
+            parameters.push_back(std::move(parameter));
+        }
+        return parameters;
     }
 
     qsizetype VariableHistory::maxSamplesPerVariable() const {

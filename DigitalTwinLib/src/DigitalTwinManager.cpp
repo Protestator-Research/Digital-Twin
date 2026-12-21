@@ -155,7 +155,7 @@ namespace DigitalTwin {
         const std::string& relativeTopic, const std::string& variablePath) {
         {
             // Runs on a thread of the MQTT library: the model is changed through the dispatcher (the GUI thread in
-            // the client). The manager and the model outlive the connection, see MainWindowModel.
+            // the client). The manager and the model outlive the connection, see AppController.
             const auto callback = [this, twinId, model, relativeTopic, variablePath](std::string, std::string payload) {
                 runOnOwningThread([this, twinId, model, relativeTopic, variablePath, payload = std::move(payload)]() {
                     Model::UpdateResult result;

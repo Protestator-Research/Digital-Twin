@@ -31,8 +31,6 @@ class CppDigitalTwinRecipe(ConanFile):
         self.requires("nlohmann_json/[>=3.11.3 <4]")
         self.requires("paho-mqtt-cpp/1.6.0")
         self.requires("date/3.0.5")
-        if self.options.with_client:
-            self.requires("md4c/0.5.2")
         self.requires("sysmllib/2611.1")
         self.requires("yaml-cpp/0.8.0")
         self.requires("openssl/3.6.5")
@@ -73,7 +71,13 @@ class CppDigitalTwinRecipe(ConanFile):
                 self.options["qt/*"].shared = False
 
         if self.settings.os == "Linux":
-            self.options["qt/*"].qtcharts = True
+            # The client is a Qt Quick application: Qt Qml, Quick, Quick Controls 2, Quick Dialogs 2, Quick Shapes and
+            # Quick Effects (MultiEffect) all come from qtdeclarative, which needs qtshadertools for the effects.
+            # Concurrent and Test are part of qtbase. QtCharts and Widgets are no longer used.
+            # Option names of the conan-center recipe; not verified against the recipe (it is not in the local cache).
+            self.options["qt/*"].qtdeclarative = True
+            self.options["qt/*"].qtshadertools = True
+            self.options["qt/*"].qtcharts = False
             # Qt's PostgreSQL SQL plugin links the static libpq.a without
             # libpgcommon/libpgport/gssapi and fails to link. The project talks
             # to PostgreSQL via libpqxx, so the Qt driver is not needed.

@@ -5,97 +5,106 @@ cmake_minimum_required(VERSION 3.15)
 qt_standard_project_setup()
 
 set(CMAKE_AUTOMOC ON)
-set(CMAKE_AUTOUIC OFF)
-set(CMAKE_AUTORCC ON)
 
-set(SOURCES src/Widgets/DigitalTwinMainWindow.cpp
-        src/Widgets/DigitalTwinMainWindow.h
+# Logic without a user interface (also compiled into the tests, see tests/CMakeLists.txt).
+set(DT_CLIENT_LOGIC_SOURCES
+        ${CMAKE_CURRENT_SOURCE_DIR}/src/Models/DigitalTwinClientSettings.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/src/Models/MqttConnectionThread.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/src/Models/MqttTlsSupport.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/src/Models/VariableHistory.cpp)
+
+# The classes that the QML user interface binds to (see src/Quick/ and qml/).
+set(DT_CLIENT_QUICK_SOURCES
+        ${CMAKE_CURRENT_SOURCE_DIR}/src/Quick/AppController.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/src/Quick/ExportService.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/src/Quick/Format.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/src/Quick/NoticeModel.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/src/Quick/ProjectListModel.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/src/Quick/SampleChartItem.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/src/Quick/SampleTableModel.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/src/Quick/SettingsController.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/src/Quick/TwinSessionModel.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/src/Quick/VariableTreeModel.cpp)
+
+set(DT_CLIENT_QUICK_HEADERS
+        src/Quick/AppController.h
+        src/Quick/ExportService.h
+        src/Quick/Format.h
+        src/Quick/NoticeModel.h
+        src/Quick/ProjectListModel.h
+        src/Quick/SampleChartItem.h
+        src/Quick/SampleTableModel.h
+        src/Quick/SettingsController.h
+        src/Quick/TimeRange.h
+        src/Quick/TwinSessionModel.h
+        src/Quick/VariableTreeModel.h)
+
+# The QML files of the module DigitalTwin.Client (all in qml/, at the root of the module). Add new files here.
+set(DT_QML_FILES
+        qml/AppButton.qml
+        qml/AppCheckBox.qml
+        qml/AppComboBox.qml
+        qml/AppScrollBar.qml
+        qml/AppTextField.qml
+        qml/EmptyState.qml
+        qml/FieldSet.qml
+        qml/Icon.qml
+        qml/LabeledField.qml
+        qml/Main.qml
+        qml/NodeDetail.qml
+        qml/NodeSamples.qml
+        qml/NoticeList.qml
+        qml/PasswordField.qml
+        qml/Prefs.qml
+        qml/ProjectTree.qml
+        qml/SampleChart.qml
+        qml/SampleTable.qml
+        qml/SettingsDialog.qml
+        qml/ShadowRect.qml
+        qml/StatusBar.qml
+        qml/Theme.qml
+        qml/TimeRangeBar.qml
+        qml/TopBar.qml
+        qml/TreeNav.qml
+        qml/TwinBanner.qml
+        qml/TwinTabBar.qml
+        qml/TwinView.qml
+        qml/VariableTree.qml)
+# QML files that define a singleton (pragma Singleton) have to be listed here as well.
+set(DT_QML_SINGLETONS
+        qml/Prefs.qml
+        qml/Theme.qml
+        qml/TreeNav.qml)
+
+# qt_add_executable (not add_executable): with a static Qt its finalizer links the static QML plugins that the QML
+# files import (QtQuick, QtQuick.Controls, ...); with a shared Qt it changes nothing.
+qt_add_executable(DigitalTwinClient
         src/main.cpp
-        src/Widgets/Dialogs/SettingsDialog.cpp
-        src/Widgets/Dialogs/SettingsDialog.h
-        src/Models/DigitalTwinClientSettings.cpp
         src/Models/DigitalTwinClientSettings.h
-        resources/Resources.qrc
-        src/Models/MainWindowStatus.h
-        src/Models/MainWindowModel.cpp
-        src/Models/MainWindowModel.h
-        src/Widgets/TreeViewModels/ProjectTreeViewModel.cpp
-        src/Widgets/TreeViewModels/ProjectTreeViewModel.h
-        src/Widgets/TreeViewModels/ProjectTreeViewItem.cpp
-        src/Widgets/TreeViewModels/ProjectTreeViewItem.h
-        src/Widgets/DigitalTwinTabWidget/DigitalTwinTabWidget.cpp
-        src/Widgets/DigitalTwinTabWidget/DigitalTwinTabWidget.h
-        src/Models/Markdown/MarkdownParser.cpp
-        src/Models/Markdown/MarkdownParser.h
-        src/Widgets/DigitalTwinTabWidget/TabContentWidget.cpp
-        src/Widgets/DigitalTwinTabWidget/TabContentWidget.h
-        src/Widgets/TreeViewModels/VariableViewModel.h
-        src/Widgets/TreeViewModels/VariableViewModel.cpp
-        src/Widgets/TreeViewModels/VariableViewModelItem.h
-        src/Widgets/TreeViewModels/VariableViewModelItem.cpp
-        src/Widgets/UploadProjectFileToBackend.cpp
-        src/Widgets/UploadProjectFileToBackend.h
-        src/Models/Markdown/CommonmarkParser/blocks.c
-        src/Models/Markdown/CommonmarkParser/buffer.c
-        src/Models/Markdown/CommonmarkParser/buffer.h
-        src/Models/Markdown/CommonmarkParser/chunk.h
-        src/Models/Markdown/CommonmarkParser/cmark.c
-        src/Models/Markdown/CommonmarkParser/cmark.h
-        src/Models/Markdown/CommonmarkParser/cmark_ctype.c
-        src/Models/Markdown/CommonmarkParser/cmark_ctype.h
-        src/Models/Markdown/CommonmarkParser/commonmark.c
-        src/Models/Markdown/CommonmarkParser/houdini.h
-        src/Models/Markdown/CommonmarkParser/houdini_href_e.c
-        src/Models/Markdown/CommonmarkParser/houdini_html_e.c
-        src/Models/Markdown/CommonmarkParser/houdini_html_u.c
-        src/Models/Markdown/CommonmarkParser/html.c
-        src/Models/Markdown/CommonmarkParser/inlines.c
-        src/Models/Markdown/CommonmarkParser/inlines.h
-        src/Models/Markdown/CommonmarkParser/iterator.c
-        src/Models/Markdown/CommonmarkParser/iterator.h
-        src/Models/Markdown/CommonmarkParser/latex.c
-        src/Models/Markdown/CommonmarkParser/man.c
-        src/Models/Markdown/CommonmarkParser/node.c
-        src/Models/Markdown/CommonmarkParser/node.h
-        src/Models/Markdown/CommonmarkParser/parser.h
-        src/Models/Markdown/CommonmarkParser/references.c
-        src/Models/Markdown/CommonmarkParser/references.h
-        src/Models/Markdown/CommonmarkParser/render.c
-        src/Models/Markdown/CommonmarkParser/render.h
-        src/Models/Markdown/CommonmarkParser/scanners.c
-        src/Models/Markdown/CommonmarkParser/scanners.h
-        src/Models/Markdown/CommonmarkParser/utf8.c
-        src/Models/Markdown/CommonmarkParser/utf8.h
-        src/Models/Markdown/CommonmarkParser/xml.c
-        src/Widgets/Dialogs/CreateProjectDialog.cpp
-        src/Widgets/Dialogs/CreateProjectDialog.h
-        src/Models/MqttConnectionThread.cpp
         src/Models/MqttConnectionThread.h
-        src/Models/MqttTlsSupport.cpp
         src/Models/MqttTlsSupport.h
-        src/Models/VariableHistory.cpp
         src/Models/VariableHistory.h
-        src/Models/VariableHistoryTableModel.cpp
-        src/Models/VariableHistoryTableModel.h
-        ui/DigitalTwinTabWidget.ui
-        ui/SettingsDialog.ui
-        ui/DigitalTwinMainWindow.ui
-        ui/TabContentWidget.ui
-        ui/UploadProjectFileToBackend.ui
-        ui/CreateProjectDialog.ui)
+        ${DT_CLIENT_LOGIC_SOURCES}
+        ${DT_CLIENT_QUICK_SOURCES}
+        ${DT_CLIENT_QUICK_HEADERS})
 
-qt_wrap_ui(SOURCES ui/DigitalTwinTabWidget.ui
-         ui/SettingsDialog.ui
-         ui/DigitalTwinMainWindow.ui
-         ui/TabContentWidget.ui
-         ui/UploadProjectFileToBackend.ui
-         ui/CreateProjectDialog.ui)
+foreach(_qml IN LISTS DT_QML_FILES)
+    get_filename_component(_name "${_qml}" NAME)
+    set_source_files_properties(${_qml} PROPERTIES QT_RESOURCE_ALIAS "${_name}")
+endforeach()
+foreach(_qml IN LISTS DT_QML_SINGLETONS)
+    set_source_files_properties(${_qml} PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
+endforeach()
 
-add_executable(DigitalTwinClient ${SOURCES})
-
-
+# loadFromModule("DigitalTwin.Client", "Main") finds qml/Main.qml. The resource prefix is :/qt/qml/ (the default of Qt 6.5+).
+qt_policy(SET QTP0001 NEW)
+qt_add_qml_module(DigitalTwinClient
+        URI DigitalTwin.Client
+        VERSION 1.0
+        QML_FILES ${DT_QML_FILES})
 
 target_include_directories(DigitalTwinClient PUBLIC
+        ${CMAKE_CURRENT_SOURCE_DIR}/src/Quick
         ../BackendCommunicationService/src/
         ../DigitalTwinLib/src/
         ../PhysicalTwinCommunicationService/src/
@@ -108,11 +117,14 @@ target_link_libraries(DigitalTwinClient PUBLIC
         PhysicalTwinCommunication
         CPSBaseLib
         Qt::Core
-        Qt::Widgets
+        Qt::Gui
         Qt::Network
-        Qt::Charts
+        Qt::Qml
+        Qt::Quick
+        Qt::QuickControls2
+        Qt::Concurrent
         paho-mqtt-cpp::paho-mqtt-cpp
-        md4c::md4c
+        nlohmann_json::nlohmann_json
         sysmllib::sysmllib)
 
 if(WIN32)
@@ -120,11 +132,12 @@ if(WIN32)
     target_link_libraries(DigitalTwinClient PRIVATE crypt32)
 endif()
 
-if (!UNIX)
-set_target_properties(DigitalTwinClient PROPERTIES
-        WIN32_EXECUTABLE ON
-        MACOSX_BUNDLE ON
-)
+if(WIN32 OR APPLE)
+    # a GUI application: no console window on Windows, an application bundle on macOS.
+    # Debug output: set QT_FORCE_STDERR_LOGGING=1 and start it from a console (Windows), or use the debugger.
+    set_target_properties(DigitalTwinClient PROPERTIES
+            WIN32_EXECUTABLE ON
+            MACOSX_BUNDLE ON)
 endif()
 
 file(GLOB_RECURSE _source_list *.cpp* *.h* *.hpp*)

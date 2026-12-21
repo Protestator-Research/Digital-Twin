@@ -13,7 +13,7 @@
 #include <QTimeZone>
 
 #include "../src/Models/VariableHistory.h"
-#include "../src/Models/VariableHistoryTableModel.h"
+#include "../src/Quick/SampleTableModel.h"
 
 using namespace DigitalTwin::Client;
 using namespace DigitalTwin::Model;
@@ -92,6 +92,11 @@ TEST(VariableHistory, UsesTheCurrentTimeWithoutTimePoint) {
     const auto time = history.samples("A/x").front().Time.toMSecsSinceEpoch();
     EXPECT_GE(time, before);
     EXPECT_LE(time, after);
+}
+
+TEST(VariableHistory, KeepsTenThousandSamplesPerVariableByDefault) {
+    VariableHistory history;
+    EXPECT_EQ(history.maxSamplesPerVariable(), 10000);
 }
 
 TEST(VariableHistory, KeepsTheNewestSamplesAndReportsTheDrop) {
@@ -177,28 +182,29 @@ TEST(VariableHistory, DisplayText) {
     EXPECT_EQ(VariableHistory::displayText(complex), "not json");
 }
 
-TEST(VariableHistoryTableModel, ShowsTheSamplesOldestFirst) {
+TEST(SampleTableModel, ShowsTheSamplesOldestFirst) {
     VariableHistory history;
     history.append(update("A/x", 1.5, timePointOf(1700000000000LL)));
     history.append(update("A/y", 9.0));
     history.append(update("A/x", 2.5, timePointOf(1700000001000LL)));
 
-    VariableHistoryTableModel model(&history, "A/x");
+    SampleTableModel model(&history, "A/x", false, "real");
     EXPECT_EQ(model.rowCount(), 2);
-    EXPECT_EQ(model.columnCount(), 2);
     EXPECT_EQ(model.rowCount(model.index(0, 0)), 0);
-    EXPECT_EQ(model.headerData(0, Qt::Horizontal).toString(), "Time");
-    EXPECT_EQ(model.headerData(1, Qt::Horizontal).toString(), "Value");
-    EXPECT_EQ(model.data(model.index(0, 1)).toString(), "1.5");
-    EXPECT_EQ(model.data(model.index(1, 1)).toString(), "2.5");
+    EXPECT_EQ(model.data(model.index(0), SampleTableModel::ValueTextRole).toString(), "1.5");
+    EXPECT_EQ(model.data(model.index(1), SampleTableModel::ValueTextRole).toString(), "2.5");
+    EXPECT_EQ(model.data(model.index(0), SampleTableModel::SeqRole).toInt(), 1);
+    EXPECT_EQ(model.data(model.index(1), SampleTableModel::SeqRole).toInt(), 2);
     const QString expectedTime = QDateTime::fromMSecsSinceEpoch(1700000000000LL, QTimeZone::UTC).toLocalTime().toString("yyyy-MM-dd HH:mm:ss.zzz");
-    EXPECT_EQ(model.data(model.index(0, 0)).toString(), expectedTime);
-    EXPECT_FALSE(model.data(model.index(2, 0)).isValid());
+    EXPECT_EQ(model.data(model.index(0), SampleTableModel::TimeTextRole).toString(), expectedTime);
+    EXPECT_EQ(model.data(model.index(0), SampleTableModel::IsoTimeRole).toString(), "2023-11-14T22:13:20.000Z");
+    EXPECT_DOUBLE_EQ(model.data(model.index(0), SampleTableModel::TimeMsRole).toDouble(), 1700000000000.0);
+    EXPECT_FALSE(model.data(model.index(2, 0), SampleTableModel::ValueTextRole).isValid());
 }
 
-TEST(VariableHistoryTableModel, InsertsRowsAtTheEndForItsVariableOnly) {
+TEST(SampleTableModel, InsertsRowsAtTheEndForItsVariableOnly) {
     VariableHistory history;
-    VariableHistoryTableModel model(&history, "A/x");
+    SampleTableModel model(&history, "A/x", false, "real");
     RowSignals aboutToInsert(model, &QAbstractItemModel::rowsAboutToBeInserted);
     RowSignals inserted(model, &QAbstractItemModel::rowsInserted);
 
@@ -214,9 +220,9 @@ TEST(VariableHistoryTableModel, InsertsRowsAtTheEndForItsVariableOnly) {
     EXPECT_EQ(model.rowCount(), 2);
 }
 
-TEST(VariableHistoryTableModel, RemovesTheFirstRowWhenTheOldestSampleIsDropped) {
+TEST(SampleTableModel, RemovesTheFirstRowWhenTheOldestSampleIsDropped) {
     VariableHistory history(2);
-    VariableHistoryTableModel model(&history, "A/x");
+    SampleTableModel model(&history, "A/x", false, "real");
     history.append(update("A/x", 1.0));
     history.append(update("A/x", 2.0));
 
@@ -231,6 +237,98 @@ TEST(VariableHistoryTableModel, RemovesTheFirstRowWhenTheOldestSampleIsDropped) 
     EXPECT_EQ(removed.Rows, first);
     EXPECT_EQ(inserted.Rows, last);
     EXPECT_EQ(model.rowCount(), 2);
-    EXPECT_EQ(model.data(model.index(0, 1)).toString(), "2");
-    EXPECT_EQ(model.data(model.index(1, 1)).toString(), "3");
+    EXPECT_EQ(model.data(model.index(0), SampleTableModel::ValueTextRole).toString(), "2");
+    EXPECT_EQ(model.data(model.index(1), SampleTableModel::ValueTextRole).toString(), "3");
+    // The sequence number keeps counting when old samples are dropped.
+    EXPECT_EQ(model.data(model.index(0), SampleTableModel::SeqRole).toInt(), 2);
+    EXPECT_EQ(model.data(model.index(1), SampleTableModel::SeqRole).toInt(), 3);
+    EXPECT_EQ(model.droppedTotal(), 1);
+}
+
+// --- sequence numbers and function calls ---
+
+TEST(VariableHistory, SeqStartsAtOneAndCountsPerPath) {
+    VariableHistory history(2);
+    history.append(update("A/x", 1.0));
+    history.append(update("A/y", 1.0));
+    history.append(update("A/x", 2.0));
+    EXPECT_EQ(history.samples("A/x")[0].Seq, 1);
+    EXPECT_EQ(history.samples("A/x")[1].Seq, 2);
+    EXPECT_EQ(history.samples("A/y")[0].Seq, 1);
+    EXPECT_EQ(history.lastSeq("A/x"), 2);
+    EXPECT_EQ(history.lastSeq("A/none"), 0);
+
+    // At the limit the oldest sample goes, the numbers keep counting.
+    history.append(update("A/x", 3.0));
+    history.append(update("A/x", 4.0));
+    ASSERT_EQ(history.sampleCount("A/x"), 2);
+    EXPECT_EQ(history.samples("A/x")[0].Seq, 3);
+    EXPECT_EQ(history.samples("A/x")[1].Seq, 4);
+    EXPECT_EQ(history.lastSeq("A/x"), 4);
+}
+
+TEST(VariableHistory, RecordsFunctionCallsWithTheirParameters) {
+    VariableHistory history;
+    UpdateResult result = update("A/sum", 3.0, timePointOf(1700000000000LL));
+    result.functionCalls.emplace_back("A/sum/add",
+        R"({"time_point":"2023-11-14T22:13:20.000Z","parameters":[{"name":"a","value":1.5},{"name":"n","value":2},)"
+        R"({"name":"ok","value":true},{"name":"s","value":"text"},{"name":"q","value":"3/4"},)"
+        R"({"name":"c","real_value":1.0,"imaginary_value":-2.0}]})");
+    history.append(result);
+
+    ASSERT_EQ(history.sampleCount("A/sum"), 1);
+    EXPECT_FALSE(history.isCallPath("A/sum"));
+    ASSERT_EQ(history.sampleCount("A/sum/add"), 1);
+    EXPECT_TRUE(history.isCallPath("A/sum/add"));
+    const auto& call = history.samples("A/sum/add").front();
+    EXPECT_TRUE(call.IsCall);
+    EXPECT_EQ(call.Seq, 1);
+    EXPECT_EQ(call.Time.toMSecsSinceEpoch(), 1700000000000LL);
+    ASSERT_EQ(call.Parameters.size(), 6u);
+    EXPECT_EQ(call.Parameters[0].Name, "a");
+    EXPECT_EQ(call.Parameters[0].Value.type, ValueType::Real);
+    EXPECT_EQ(VariableHistory::displayText(call.Parameters[0].Value), "1.5");
+    EXPECT_EQ(call.Parameters[1].Value.type, ValueType::Integer);
+    EXPECT_EQ(VariableHistory::displayText(call.Parameters[1].Value), "2");
+    EXPECT_EQ(call.Parameters[2].Value.type, ValueType::Boolean);
+    EXPECT_EQ(VariableHistory::displayText(call.Parameters[2].Value), "true");
+    EXPECT_EQ(call.Parameters[3].Value.type, ValueType::String);
+    EXPECT_EQ(call.Parameters[4].Value.type, ValueType::Rational);
+    EXPECT_EQ(call.Parameters[5].Value.type, ValueType::Complex);
+    EXPECT_EQ(VariableHistory::displayText(call.Parameters[5].Value), "1 - 2i");
+}
+
+TEST(VariableHistory, IgnoresACallPayloadThatCannotBeRead) {
+    VariableHistory history;
+    UpdateResult result = update("A/x", 1.0);
+    result.functionCalls.emplace_back("A/x/f", "not json");
+    result.functionCalls.emplace_back("A/x/g", R"({"time_point":"2023-11-14T22:13:20.000Z"})");
+    result.functionCalls.emplace_back("A/x/h", R"({"parameters":[{"value":1}]})");
+    history.append(result);
+    EXPECT_EQ(history.sampleCount("A/x"), 1);
+    EXPECT_EQ(history.sampleCount("A/x/f"), 0);
+    EXPECT_EQ(history.sampleCount("A/x/g"), 0);
+    EXPECT_EQ(history.sampleCount("A/x/h"), 0);
+    EXPECT_FALSE(VariableHistory::parseCallPayload("{}").has_value());
+    const auto empty = VariableHistory::parseCallPayload(R"({"parameters":[]})");
+    ASSERT_TRUE(empty.has_value());
+    EXPECT_TRUE(empty->empty());
+}
+
+TEST(SampleTableModel, ShowsCallParametersAsColumns) {
+    VariableHistory history;
+    SampleTableModel model(&history, "A/x/f", true, "");
+    UpdateResult first = update("A/x", 1.0);
+    first.functionCalls.emplace_back("A/x/f", R"({"parameters":[{"name":"a","value":1}]})");
+    history.append(first);
+    UpdateResult second = update("A/x", 2.0);
+    second.functionCalls.emplace_back("A/x/f", R"({"parameters":[{"name":"b","value":2.5},{"name":"a","value":7}]})");
+    history.append(second);
+
+    EXPECT_EQ(model.rowCount(), 2);
+    EXPECT_EQ(model.parameterNames(), QStringList({"a", "b"}));
+    EXPECT_EQ(model.data(model.index(0), SampleTableModel::ParametersRole).toStringList(), QStringList({"1", ""}));
+    EXPECT_EQ(model.data(model.index(1), SampleTableModel::ParametersRole).toStringList(), QStringList({"7", "2.5"}));
+    EXPECT_EQ(model.parameterText(1, "b"), "2.5");
+    EXPECT_EQ(model.data(model.index(1), SampleTableModel::ValueTextRole).toString(), "b=2.5, a=7");
 }

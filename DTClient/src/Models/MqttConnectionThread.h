@@ -49,6 +49,17 @@ namespace DigitalTwin::Client {
 		 */
 		bool hasTlsProblem() const;
 
+		/**
+		 * True while the MQTT client has a connection to the broker.
+		 */
+		bool isConnected() const;
+
+		/**
+		 * Disconnects and stops the reconnect attempts (waits a short time for the DISCONNECT, so do not call it in the
+		 * GUI thread if that matters). start() connects again. Idempotent. Callable from any thread.
+		 */
+		void stop();
+
 		void addObserverForTopic(const std::string& topic, std::function<void(std::string)> callbackFunction);
 		void publish(std::string topic, std::string value) override;
 		void subscribe(std::string topic, std::function<void(std::string topic, std::string payload)> callback) override;
@@ -64,6 +75,12 @@ namespace DigitalTwin::Client {
 		 * following attempts only go to the log.
 		 */
 		void tlsProblem(QString message);
+		/**
+		 * A connect failed or the connection was lost (text for the user). Sent for every report of the MQTT client
+		 * except a refused login (see loginRefused). The client connects again by itself with growing pauses;
+		 * connected() follows on success. Delivered in the thread of this object.
+		 */
+		void connectionError(QString message);
 
 	private slots:
 		void onConnect();
