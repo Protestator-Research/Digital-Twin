@@ -98,9 +98,13 @@ endforeach()
 
 # loadFromModule("DigitalTwin.Client", "Main") finds qml/Main.qml. The resource prefix is :/qt/qml/ (the default of Qt 6.5+).
 qt_policy(SET QTP0001 NEW)
+# NO_GENERATE_QTCONF: the rule for the generated qt.conf depends on the target DigitalTwinClient_qmlimportscan. With the
+# Qt package from Conan nothing creates that target (CMakeDeps does not register Qt's QML finalizers on Qt6::Qml), so
+# make stops with "no rule to make target". The client does not need the file: its QML files are compiled in.
 qt_add_qml_module(DigitalTwinClient
         URI DigitalTwin.Client
         VERSION 1.0
+        NO_GENERATE_QTCONF
         QML_FILES ${DT_QML_FILES})
 
 target_include_directories(DigitalTwinClient PUBLIC

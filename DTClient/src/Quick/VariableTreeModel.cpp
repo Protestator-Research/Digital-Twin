@@ -23,6 +23,19 @@ namespace DigitalTwin::Client {
             return {};
         }
 
+        /** Kind of a variable; empty for the kinds that hold no value. */
+        QString elementKindName(Model::ElementKind kind) {
+            switch (kind) {
+            case Model::ElementKind::Measurable: return QStringLiteral("measurable");
+            case Model::ElementKind::Controllable: return QStringLiteral("controllable");
+            case Model::ElementKind::Attribute: return QStringLiteral("attribute");
+            case Model::ElementKind::Package:
+            case Model::ElementKind::Component:
+            case Model::ElementKind::Port: break;
+            }
+            return {};
+        }
+
         QString lastLevel(const QString& path) {
             const auto slash = path.lastIndexOf(QLatin1Char('/'));
             return slash < 0 ? path : path.mid(slash + 1);
@@ -43,6 +56,7 @@ namespace DigitalTwin::Client {
             node.Parent = QString::fromStdString(info.parentPath);
             if (info.valueType.has_value()) {
                 node.NodeKind = Kind::Variable;
+                node.ElementKind = elementKindName(info.kind);
                 node.ValueType = valueTypeName(*info.valueType);
             }
             if (node.Name.isEmpty())
@@ -177,6 +191,7 @@ namespace DigitalTwin::Client {
         case KindRole:
             return node.NodeKind == Kind::Variable ? QStringLiteral("variable")
                    : node.NodeKind == Kind::Function ? QStringLiteral("function") : QStringLiteral("group");
+        case ElementKindRole: return node.ElementKind;
         case ValueTypeRole: return node.ValueType;
         case TypeTextRole:
             return node.NodeKind == Kind::Function ? QStringLiteral("Function") : Format::valueTypeLabel(node.ValueType);
@@ -195,6 +210,7 @@ namespace DigitalTwin::Client {
 
     QHash<int, QByteArray> VariableTreeModel::roleNames() const {
         return {{NameRole, "name"}, {PathRole, "path"}, {LevelRole, "level"}, {KindRole, "kind"},
+                {ElementKindRole, "elementKind"},
                 {ValueTypeRole, "valueType"}, {TypeTextRole, "typeText"}, {ValueTextRole, "valueText"},
                 {TimeTextRole, "timeText"}, {IsoTimeRole, "isoTime"}, {LatestTimeMsRole, "latestTimeMs"},
                 {SampleCountRole, "sampleCount"}, {ExpandableRole, "expandable"}, {ExpandedRole, "expanded"},

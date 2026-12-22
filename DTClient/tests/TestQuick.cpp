@@ -481,6 +481,31 @@ TEST(VariableTreeModel, FunctionNodesAppearWhenCallsAreRecorded) {
     EXPECT_EQ(later.data(later.index(later.rowOfPath("Twin/Engine/rpm/scale")), VariableTreeModel::KindRole).toString(), "function");
 }
 
+TEST(VariableTreeModel, ElementKindTellsMeasurablesControllablesAndAttributesApart) {
+    VariableHistory history;
+    std::vector<ModelElementInfo> list = sampleTree();
+    list.push_back(element("Twin/Tank/volume", "Twin/Tank", ElementKind::Attribute, ValueType::Real));
+    UpdateResult result = update("Twin/Engine/rpm", 10.0, 1700000000000LL);
+    result.functionCalls.emplace_back("Twin/Engine/rpm/scale", R"({"parameters":[{"name":"k","value":2.5}]})");
+    history.append(result);
+    VariableTreeModel tree("id", "Twin", list, &history);
+
+    EXPECT_EQ(tree.roleNames().value(VariableTreeModel::ElementKindRole), "elementKind");
+    const auto text = [&tree](const QString& path, int role) {
+        return tree.data(tree.index(tree.rowOfPath(path)), role).toString();
+    };
+    EXPECT_EQ(text("Twin/Engine/rpm", VariableTreeModel::ElementKindRole), "measurable");
+    EXPECT_EQ(text("Twin/Engine/on", VariableTreeModel::ElementKindRole), "controllable");
+    EXPECT_EQ(text("Twin/Tank/volume", VariableTreeModel::ElementKindRole), "attribute");
+    for (const char* path : {"Twin/Engine/rpm", "Twin/Engine/on", "Twin/Tank/volume"})
+        EXPECT_EQ(text(path, VariableTreeModel::KindRole), "variable") << path;
+    // Groups and functions have none.
+    for (const char* path : {"Twin", "Twin/Engine", "Twin/Engine/rpm/scale"}) {
+        ASSERT_GE(tree.rowOfPath(path), 0) << path;
+        EXPECT_EQ(text(path, VariableTreeModel::ElementKindRole), "") << path;
+    }
+}
+
 TEST(VariableTreeModel, SelectionProvidesTheSampleModel) {
     VariableHistory history;
     history.append(update("Twin/Engine/rpm", 1500.0, 1700000000000LL));

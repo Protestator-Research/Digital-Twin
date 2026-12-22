@@ -27,6 +27,7 @@ namespace DigitalTwin::Client {
 
     /**
      * Roles: name, path (unique id of the node), level (1 = root), kind ("group" | "variable" | "function"),
+     * elementKind ("measurable", "controllable" or "attribute" for variables, else ""),
      * valueType ("real", "integer", "boolean", "rational", "complex", "string" for variables, else ""),
      * typeText ("Real", ..., "Function" or ""), valueText (latest value of a variable, "N calls" of a function, else ""),
      * timeText (local time of the latest sample, "HH:mm:ss.zzz", or ""), isoTime (UTC ISO 8601 or ""), latestTimeMs
@@ -61,6 +62,7 @@ namespace DigitalTwin::Client {
             PathRole,
             LevelRole,
             KindRole,
+            ElementKindRole,
             ValueTypeRole,
             TypeTextRole,
             ValueTextRole,
@@ -119,6 +121,7 @@ namespace DigitalTwin::Client {
             QString Name;
             QString Parent;   // empty for a root
             Kind NodeKind = Kind::Group;
+            QString ElementKind;   // empty unless a variable
             QString ValueType;
             QStringList Children;   // sorted
             int Level = 1;

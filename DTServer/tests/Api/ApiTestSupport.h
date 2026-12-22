@@ -117,13 +117,13 @@ namespace DIGITAL_TWIN_SERVER::ApiTest
         std::string Out;
         for (std::size_t I = 0; I < In.size(); I += 3)
         {
-            const unsigned B0 = static_cast<unsigned char>(In[I]);
-            const unsigned B1 = I + 1 < In.size() ? static_cast<unsigned char>(In[I + 1]) : 0;
-            const unsigned B2 = I + 2 < In.size() ? static_cast<unsigned char>(In[I + 2]) : 0;
-            Out += Alphabet[B0 >> 2];
-            Out += Alphabet[((B0 & 3) << 4) | (B1 >> 4)];
-            Out += I + 1 < In.size() ? Alphabet[((B1 & 15) << 2) | (B2 >> 6)] : '=';
-            Out += I + 2 < In.size() ? Alphabet[B2 & 63] : '=';
+            const unsigned Byte0 = static_cast<unsigned char>(In[I]);
+            const unsigned Byte1 = I + 1 < In.size() ? static_cast<unsigned char>(In[I + 1]) : 0;
+            const unsigned Byte2 = I + 2 < In.size() ? static_cast<unsigned char>(In[I + 2]) : 0;
+            Out += Alphabet[Byte0 >> 2];
+            Out += Alphabet[((Byte0 & 3) << 4) | (Byte1 >> 4)];
+            Out += I + 1 < In.size() ? Alphabet[((Byte1 & 15) << 2) | (Byte2 >> 6)] : '=';
+            Out += I + 2 < In.size() ? Alphabet[Byte2 & 63] : '=';
         }
         return "Basic " + Out;
     }

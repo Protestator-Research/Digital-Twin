@@ -123,6 +123,7 @@ Item {
                 required property string path
                 required property int level
                 required property string kind
+                required property string elementKind
                 required property string valueType
                 required property string typeText
                 required property string valueText
@@ -131,6 +132,9 @@ Item {
                 required property bool expandable
                 required property bool expanded
                 required property bool selected
+
+                // Measurables and controllables are green with an arrow, functions have the accent colour.
+                readonly property bool isMeasurableOrControllable: row.elementKind === "measurable" || row.elementKind === "controllable"
 
                 width: ListView.view.width
                 height: Theme.rowHeight
@@ -183,14 +187,15 @@ Item {
                         }
                     }
                     Icon {
-                        name: row.kind === "function" ? "function" : row.kind === "group" ? "group" : "variable"
+                        name: row.kind === "function" ? "function" : row.kind === "group" ? "group"
+                              : row.isMeasurableOrControllable ? row.elementKind : "variable"
                         size: 13
-                        color: row.kind === "function" ? Theme.accent : Theme.ink3
+                        color: row.kind === "function" ? Theme.accent : row.isMeasurableOrControllable ? Theme.ok : Theme.ink3
                     }
                     Label {
                         Layout.fillWidth: true
                         text: row.name
-                        color: row.kind === "function" ? Theme.accent : Theme.ink
+                        color: row.kind === "function" ? Theme.accent : row.isMeasurableOrControllable ? Theme.ok : Theme.ink
                         font.weight: row.kind === "group" ? 600 : 400
                         font.italic: row.kind === "function"
                         elide: Text.ElideRight
