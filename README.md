@@ -13,6 +13,14 @@ What is conan? Conan is a C++ package manager allowing us to change packages and
  3. Install packages ```conan install .. -s build_type=Debug```
  4. Generate all build files from conan with your first build. ```conan build .. -s build_type=Debug```
 
+### Server-only build
+Builds without the Qt client, so Qt is not needed. The output goes to `build/server/<build_type>`. Run from `build/`:
+```
+conan install .. -o "&:server_only=True" --build missing
+conan build .. -o "&:server_only=True"
+```
+Add `-s build_type=Debug` to both commands for a debug build, as above.
+
 
 
 ## Qt client (`DTClient`)

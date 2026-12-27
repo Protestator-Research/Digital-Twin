@@ -21,6 +21,8 @@ if(NOT DT_BUILD_TESTS)
     set(RUN_TESTS OFF)
 endif()
 
+message(STATUS "Digital Twin: client ${DT_BUILD_CLIENT}, server ${DT_BUILD_SERVER}, tests ${RUN_TESTS}")
+
 find_package(nlohmann_json REQUIRED)
 find_package(Boost REQUIRED)
 find_package(date REQUIRED)
@@ -37,7 +39,13 @@ if(DT_BUILD_SERVER)
     find_package(Drogon REQUIRED)
 endif()
 if(DT_BUILD_CLIENT)
-    find_package(Qt6 REQUIRED COMPONENTS Core Gui Network Qml Quick QuickControls2 Concurrent Test)
+    # Not REQUIRED, so that the error can name the ways to build without Qt. CMake still warns with its own reason.
+    find_package(Qt6 COMPONENTS Core Gui Network Qml Quick QuickControls2 Concurrent Test)
+    if(NOT Qt6_FOUND)
+        message(FATAL_ERROR "Qt6 was not found, but the client needs it (see the warning above). ${Qt6_NOT_FOUND_MESSAGE}\n"
+            "To build without the client, use the Conan option -o \"&:server_only=True\" "
+            "or the CMake option -DDT_BUILD_CLIENT=OFF.")
+    endif()
 endif()
 find_package(Threads REQUIRED)
 

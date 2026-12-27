@@ -19,8 +19,8 @@ class CppDigitalTwinRecipe(ConanFile):
 
     # Binary configuration
     settings = "os", "compiler", "build_type", "arch"
-    options = {"shared": [True, False], "fPIC": [True, False], "with_client": [True, False]}
-    default_options = {"shared": True, "fPIC": True, "with_client": True}
+    options = {"shared": [True, False], "fPIC": [True, False], "server_only": [True, False]}
+    default_options = {"shared": True, "fPIC": True, "server_only": False}
 
     # Sources are located in the same place as this recipe, copy them to the recipe
     exports_sources = "CMakeLists.txt", "CppDigitalTwin/*"
@@ -32,14 +32,12 @@ class CppDigitalTwinRecipe(ConanFile):
         self.requires("paho-mqtt-cpp/1.6.0")
         self.requires("date/3.0.5")
         self.requires("sysmllib/2611.1")
-        self.requires("yaml-cpp/0.8.0")
         self.requires("openssl/3.6.5")
         self.requires("libpqxx/8.0.2")
-        self.requires("mlpack/4.4.0")
         self.requires("drogon/1.9.14")
 
 
-        if self.options.with_client and self.settings.os == "Linux":
+        if not self.options.server_only and self.settings.os == "Linux":
             self.requires("qt/6.12.0")
 
     def config_options(self):
@@ -47,6 +45,9 @@ class CppDigitalTwinRecipe(ConanFile):
             del self.options.fPIC
 
     def configure(self):
+        # Qt is only needed for the client, so its options are only set when the client is built on Linux.
+        qt_client = self.settings.os == "Linux" and not self.options.server_only
+
         if self.options.shared:
             #self.options.rm_safe("fPIC")
             self.options["boost/*"].shared = True
@@ -56,7 +57,7 @@ class CppDigitalTwinRecipe(ConanFile):
             self.options["date/*"].shared = True
             self.options["sysmllib/*"].shared=True
 
-            if self.settings.os == "Linux":
+            if qt_client:
                 self.options["qt/*"].shared = True
 
         else:
@@ -67,10 +68,10 @@ class CppDigitalTwinRecipe(ConanFile):
             self.options["date/*"].shared = False
             self.options["sysmllib/*"].shared=False
 
-            if self.settings.os == "Linux":
+            if qt_client:
                 self.options["qt/*"].shared = False
 
-        if self.settings.os == "Linux":
+        if qt_client:
             # The client is a Qt Quick application: Qt Qml, Quick, Quick Controls 2, Quick Dialogs 2, Quick Shapes and
             # Quick Effects (MultiEffect) all come from qtdeclarative, which needs qtshadertools for the effects.
             # Concurrent and Test are part of qtbase. QtCharts and Widgets are no longer used.
@@ -85,15 +86,18 @@ class CppDigitalTwinRecipe(ConanFile):
 
     
     def layout(self):
+        # Keep server-only builds apart from full builds (build/server/<build_type>, preset conan-server-<build_type>).
+        if self.options.server_only:
+            self.folders.build_folder_vars = ["const.server"]
         cmake_layout(self)
 
     def generate(self):
         deps = CMakeDeps(self)
         deps.generate()
         tc = CMakeToolchain(self)
-        tc.cache_variables["DT_BUILD_CLIENT"] = bool(self.options.with_client)
+        tc.cache_variables["DT_BUILD_CLIENT"] = not bool(self.options.server_only)
         # also for a plain `cmake -DCMAKE_TOOLCHAIN_FILE=...` configure (variables end up in conan_toolchain.cmake)
-        tc.variables["DT_BUILD_CLIENT"] = bool(self.options.with_client)
+        tc.variables["DT_BUILD_CLIENT"] = not bool(self.options.server_only)
         tc.user_presets_path = 'CMakePresets.json'
         tc.generate()
 

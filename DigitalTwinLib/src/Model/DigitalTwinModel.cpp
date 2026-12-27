@@ -160,8 +160,6 @@ namespace DigitalTwin::Model {
 		{
 			auto& tracking = stateTracking();
 			const StateTracking::Scope recording(tracking);
-			//std::cout << "Variable found?" << std::endl;
-			//std::cout << "Varialbe To Be Edited: " << variableToBeEdited->getName() <<std::endl;
 			const std::string& type = variableToBeEdited->getType();
 			if (type == "BooleanVariable")
 			{
