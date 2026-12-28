@@ -1,6 +1,7 @@
 **/.vscode**
 **/build**
 !DTServerRust/build.rs
+!DTClientUI/src-tauri/build.rs
 **/build/**
 **/CMakeUserPresets.json
 **/3rd_party_conanpackages/**

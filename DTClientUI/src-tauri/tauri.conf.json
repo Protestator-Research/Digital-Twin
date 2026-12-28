@@ -1,0 +1,65 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Digital Twin Client",
+  "version": "0.1.0",
+  "identifier": "com.protestator-research.dtclient",
+  "build": {
+    "frontendDist": "../dist",
+    "devUrl": "http://localhost:1420",
+    "beforeDevCommand": "npm run dev",
+    "beforeBuildCommand": "npm run build"
+  },
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "Digital Twin Client",
+        "width": 1280,
+        "height": 800,
+        "minWidth": 900,
+        "minHeight": 600
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; connect-src 'self' ipc: http://ipc.localhost"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": [
+      "deb",
+      "rpm",
+      "appimage",
+      "nsis",
+      "dmg",
+      "app"
+    ],
+    "publisher": "Moritz Herzog",
+    "copyright": "Copyright (C) 2024 Moritz Herzog. GNU General Public License v3.",
+    "license": "GPL-3.0-only",
+    "licenseFile": "../../LICENSE",
+    "category": "Utility",
+    "shortDescription": "Client for Digital Twins: projects from a SysML v2 server, variables from MQTT",
+    "longDescription": "Shows the projects and Digital Twins of a SysML v2 server and the variables of an opened twin as they arrive over MQTT from the Digital Twin server, as a tree, a chart and a table.",
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ],
+    "linux": {
+      "deb": {
+        "section": "utils"
+      }
+    },
+    "windows": {
+      "nsis": {
+        "installMode": "currentUser"
+      }
+    },
+    "macOS": {
+      "minimumSystemVersion": "11.0"
+    }
+  }
+}

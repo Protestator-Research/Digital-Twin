@@ -37,6 +37,52 @@ build_gcc13:
     paths:
       - .
 
+# DTClientUI (Tauri). Only the logic crate `dtclient-core` is built and tested here, which keeps WebKitGTK and the
+# other Tauri system packages out of CI. The global before_script (Conan) is not needed and is overridden, and
+# `needs: []` keeps the job independent of the Conan build.
+# Never run yet: written without access to a runner.
+test_DTClientUI:
+  stage: test
+  image: node:22-bookworm
+  needs: []
+  variables:
+    RUST_VERSION: "1.100.1"   # the toolchain the workspace is developed with; pinned so clippy does not change by itself
+    # rustup-init installs into $CARGO_HOME/bin (toolchains into $RUSTUP_HOME), so both live in the cache
+    CARGO_HOME: "$CI_PROJECT_DIR/.ci-cache/cargo"
+    RUSTUP_HOME: "$CI_PROJECT_DIR/.ci-cache/rustup"
+    CARGO_TARGET_DIR: "$CI_PROJECT_DIR/DTClientUI/target"
+    npm_config_cache: "$CI_PROJECT_DIR/.ci-cache/npm"
+  cache:
+    - key:
+        prefix: "rust-$RUST_VERSION"
+        files:
+          - DTClientUI/Cargo.lock
+      paths:
+        - .ci-cache/cargo
+        - .ci-cache/rustup
+        - DTClientUI/target
+    - key:
+        files:
+          - DTClientUI/package-lock.json
+      paths:
+        - .ci-cache/npm
+  before_script:
+    - apt-get update && apt-get -y install --no-install-recommends curl ca-certificates build-essential cmake
+    - curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain "$RUST_VERSION" -c clippy
+    - export PATH="$CARGO_HOME/bin:$PATH"
+    - rustc --version
+  script:
+    - cd DTClientUI
+    - npm ci
+    - npm run check
+    - npm test
+    - npm run build
+    - cargo test --locked -p dtclient-core
+    - cargo clippy --locked -p dtclient-core --all-targets -- -D warnings
+  rules:
+    - changes:
+        - DTClientUI/**/*
+
 test_CPS_BaseLib:
   image: gcc:11
   stage: test

@@ -1,0 +1,187 @@
+:root {
+  color-scheme: light;
+
+  --font-ui: system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", "Helvetica Neue", Arial, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", "Cascadia Mono", "DejaVu Sans Mono", Consolas, "Liberation Mono", monospace;
+
+  --bg: #e9ecee;
+  --surface: #fbfbfa;
+  --surface-2: #f2f4f5;
+  --ink: #1b2328;
+  --ink-2: #56626b;
+  --ink-3: #7d8a93;
+  --line: #d3d9dd;
+  --line-strong: #b9c2c8;
+  --accent: #0a6c7e;
+  --accent-ink: #ffffff;
+  --accent-soft: #d6ebef;
+  --select: #cfe4e9;
+  --hover: rgba(27, 35, 40, 0.06);
+  --ok: #26764a;
+  --warn: #8f5600;
+  --warn-bg: #faeed3;
+  --danger: #a32b2b;
+  --danger-bg: #f8e0de;
+  --info-bg: #dde9f2;
+  --info: #2a5d85;
+  --focus: #0a6c7e;
+  --shadow: 0 8px 28px rgba(15, 25, 30, 0.22);
+
+  --chart-line: #0a6c7e;
+  --chart-grid: rgba(27, 35, 40, 0.1);
+  --chart-axis: #56626b;
+  --chart-fill: rgba(10, 108, 126, 0.12);
+
+  --row-h: 26px;
+  --radius: 4px;
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+
+  --bg: #0e1215;
+  --surface: #161b1f;
+  --surface-2: #1c2227;
+  --ink: #dce3e7;
+  --ink-2: #99a6ae;
+  --ink-3: #6f7c85;
+  --line: #283036;
+  --line-strong: #3a444b;
+  --accent: #4fc3d6;
+  --accent-ink: #06161a;
+  --accent-soft: #15353c;
+  --select: #1c3d45;
+  --hover: rgba(220, 227, 231, 0.07);
+  --ok: #62c98d;
+  --warn: #e5ab52;
+  --warn-bg: #352a14;
+  --danger: #f0807b;
+  --danger-bg: #3b1d1d;
+  --info-bg: #17293a;
+  --info: #7fb4e0;
+  --focus: #4fc3d6;
+  --shadow: 0 8px 28px rgba(0, 0, 0, 0.6);
+
+  --chart-line: #4fc3d6;
+  --chart-grid: rgba(220, 227, 231, 0.09);
+  --chart-axis: #99a6ae;
+  --chart-fill: rgba(79, 195, 214, 0.14);
+}
+
+/* Before the script sets data-theme: avoid a light flash on a dark system. */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme]) {
+    --bg: #0e1215;
+  }
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#app {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--ink);
+  font: 13px/1.4 var(--font-ui);
+  overflow: hidden;
+  -webkit-font-smoothing: antialiased;
+}
+
+button,
+input,
+select {
+  font: inherit;
+  color: inherit;
+}
+
+button {
+  cursor: pointer;
+}
+
+:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+
+.mono {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* buttons */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 11px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  background: var(--surface);
+  white-space: nowrap;
+}
+.btn:hover:not(:disabled) {
+  background: var(--surface-2);
+}
+.btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.btn.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-ink);
+  font-weight: 600;
+}
+.btn.primary:hover:not(:disabled) {
+  filter: brightness(1.08);
+  background: var(--accent);
+}
+.btn.icon {
+  width: 28px;
+  padding: 0;
+  justify-content: center;
+}
+.btn.ghost {
+  border-color: transparent;
+  background: transparent;
+}
+.btn.ghost:hover:not(:disabled) {
+  background: var(--hover);
+}
+
+/* small label chip */
+.chip {
+  display: inline-block;
+  padding: 0 6px;
+  border-radius: 3px;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  color: var(--ink-2);
+  font-size: 11px;
+  line-height: 16px;
+  white-space: nowrap;
+}
+
+/* uPlot theme hooks */
+.u-legend {
+  display: none;
+}
