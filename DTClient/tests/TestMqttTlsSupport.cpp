@@ -22,28 +22,8 @@ using DigitalTwin::Client::MqttTlsSupport;
 using DigitalTwin::Client::RootExportStats;
 
 namespace {
-    /**
-     * Qt loads its TLS backend as a plugin, which needs a QCoreApplication (the test runner has none: GTest::gtest_main).
-     */
-    class QtApplicationEnvironment : public ::testing::Environment {
-    public:
-        void SetUp() override {
-            static int argc = 1;
-            static char name[] = "DigitalTwinClientTests";
-            static char* argv[] = {name, nullptr};
-            if (QCoreApplication::instance() == nullptr)
-                Application = std::make_unique<QCoreApplication>(argc, argv);
-        }
-
-        void TearDown() override {
-            Application.reset();
-        }
-
-    private:
-        std::unique_ptr<QCoreApplication> Application;
-    };
-
-    ::testing::Environment* const QT_APPLICATION = ::testing::AddGlobalTestEnvironment(new QtApplicationEnvironment);
+    // Qt loads its TLS backend as a plugin, which needs an application object: the global environment of TestQuick.cpp
+    // creates one (a QGuiApplication on the offscreen platform) for the whole test runner.
 
     // Two throwaway CAs of the tests (valid for 100 years; their keys are not kept).
     const char* const FIRST_CA = R"PEM(-----BEGIN CERTIFICATE-----

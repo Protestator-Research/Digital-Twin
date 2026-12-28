@@ -20,9 +20,9 @@ namespace DigitalTwin::Model
 		Value = value;
 	}
 
-	IVariable* StringVariable::copy()
+	std::unique_ptr<IVariable> StringVariable::copy()
 	{
-		return new StringVariable(Name, Value);
+		return std::make_unique<StringVariable>(Name, Value);
 	}
 
 	std::string StringVariable::getValue() const

@@ -26,9 +26,11 @@ namespace DigitalTwin::Client {
             qWarning() << QString::fromStdString(message);
             if (service->isAuthenticationFailed())
                 QMetaObject::invokeMethod(this, [this]() { emit loginRefused(); }, Qt::QueuedConnection);
-            else if (service->hasTlsProblem() && !TlsProblemReported.exchange(true)) {
+            else {
                 const QString text = QString::fromStdString(message);
-                QMetaObject::invokeMethod(this, [this, text]() { emit tlsProblem(text); }, Qt::QueuedConnection);
+                if (service->hasTlsProblem() && !TlsProblemReported.exchange(true))
+                    QMetaObject::invokeMethod(this, [this, text]() { emit tlsProblem(text); }, Qt::QueuedConnection);
+                QMetaObject::invokeMethod(this, [this, text]() { emit connectionError(text); }, Qt::QueuedConnection);
             }
         });
         Service->setConnectedHandler([this]() {
@@ -48,6 +50,14 @@ namespace DigitalTwin::Client {
 
     bool MQTTConnectionThread::isLoginRefused() const {
         return Service->isAuthenticationFailed();
+    }
+
+    bool MQTTConnectionThread::isConnected() const {
+        return Service->isConnected();
+    }
+
+    void MQTTConnectionThread::stop() {
+        Service->stop();
     }
 
     bool MQTTConnectionThread::hasTlsProblem() const {

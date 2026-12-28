@@ -81,6 +81,9 @@ namespace DigitalTwin::Model {
 		 */
 		void functionTriggered(Function& function, IVariable& argument) override;
 
+		/** Drops everything that is kept about a function that is about to be destroyed. */
+		void forget(const Function* function);
+
 	private:
 		std::vector<ModelTreeEntry> Entries;
 		std::map<std::string, IVariable*> VariableOfPath;

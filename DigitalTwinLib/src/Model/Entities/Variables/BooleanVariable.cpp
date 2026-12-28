@@ -51,9 +51,9 @@ namespace DigitalTwin::Model
 		return true;
 	}
 
-	IVariable* BooleanVariable::copy()
+	std::unique_ptr<IVariable> BooleanVariable::copy()
 	{
-		const auto returnValue = new BooleanVariable(Name, Value);
+		auto returnValue = std::make_unique<BooleanVariable>(Name, Value);
 		return returnValue;
 	}
 

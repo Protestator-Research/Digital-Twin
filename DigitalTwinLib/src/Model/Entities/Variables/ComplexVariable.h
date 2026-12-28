@@ -22,7 +22,7 @@ namespace DigitalTwin::Model
         std::complex<double> getValue() const;
         void setValue(const double& real, const double& imaginary);
         void setValue(const std::complex<double>& value);
-        IVariable* copy() override;
+        std::unique_ptr<IVariable> copy() override;
         std::string getType() override;
 
         ValueType getValueType() const override;

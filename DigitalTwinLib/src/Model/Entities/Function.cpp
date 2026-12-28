@@ -59,17 +59,17 @@ namespace DigitalTwin
                 observer->functionTriggered(*this, argument);
         }
 
-        Function* Function::invocate()
+        std::unique_ptr<Function> Function::invocate()
         {
-            const auto function = new Function(Name);
+            auto function = std::make_unique<Function>(Name);
             function->ParameterNames = ParameterNames;
             function->ReturnValue = ReturnValue;
             return function;
         }
 
-        Function* Function::rebind(const std::map<IVariable*, IVariable*>& replacements, IVariable* returnVariable) const
+        std::unique_ptr<Function> Function::rebind(const std::map<IVariable*, IVariable*>& replacements, IVariable* returnVariable) const
         {
-            const auto function = new Function(Name);
+            auto function = std::make_unique<Function>(Name);
             function->ParameterNames = ParameterNames;
             for (const auto argument : Parameters)
             {
@@ -77,7 +77,7 @@ namespace DigitalTwin
                 const auto bound = replacement != replacements.end() ? replacement->second : argument;
                 function->Parameters.push_back(bound);
                 if (bound)
-                    bound->addTriggeredFunction(function);
+                    bound->addTriggeredFunction(function.get());
             }
             function->ReturnValue = returnVariable;
             return function;

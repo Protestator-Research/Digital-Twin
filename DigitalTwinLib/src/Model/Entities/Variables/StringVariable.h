@@ -18,7 +18,7 @@ namespace DigitalTwin::Model
 
         virtual ~StringVariable() = default;
 
-	    IVariable* copy() override;
+	    std::unique_ptr<IVariable> copy() override;
 	    
         std::string getValue() const;
         void setValue(const std::string& value);

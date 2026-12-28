@@ -36,9 +36,9 @@ namespace DigitalTwin::Model
 		Controllables.insert(std::make_pair(variable->getName(), variable));
 	}
 
-	void Package::instantiateComponent(std::string instanceName, std::string componentName)
+	void Package::instantiateComponent(std::string instanceName, std::string componentName, ElementOwner& owner)
 	{
-		const auto componentInstance = ComponentDefinitions.at(componentName)->instantiate(instanceName);
+		const auto componentInstance = ComponentDefinitions.at(componentName)->instantiate(instanceName, owner);
 		IndividualInstances.insert(std::make_pair(instanceName, componentInstance));
 	}
 

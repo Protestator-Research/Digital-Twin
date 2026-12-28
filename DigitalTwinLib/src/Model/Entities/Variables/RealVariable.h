@@ -18,7 +18,7 @@ namespace DigitalTwin::Model
 
         virtual ~RealVariable() = default;
 
-        IVariable* copy() override;
+        std::unique_ptr<IVariable> copy() override;
         std::string getType() override;
 
         ValueType getValueType() const override;

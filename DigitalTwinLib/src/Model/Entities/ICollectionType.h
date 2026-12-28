@@ -65,6 +65,7 @@ namespace DigitalTwin::Model {
     	}
 
     protected:
+    	// None of these maps owns its elements: they belong to the ElementOwner of the model (ElementOwner.h).
     	std::map<std::string, Component*> ComponentMap;
     	std::map<std::string, Port*> PortMap;
     	std::map<std::string, IVariable*> Controllables;

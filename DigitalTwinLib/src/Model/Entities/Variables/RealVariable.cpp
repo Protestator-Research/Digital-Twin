@@ -22,9 +22,9 @@ namespace DigitalTwin::Model
 		Value = value;
 	}
 
-	IVariable* RealVariable::copy()
+	std::unique_ptr<IVariable> RealVariable::copy()
 	{
-		return new RealVariable(Name, Value);
+		return std::make_unique<RealVariable>(Name, Value);
 	}
 
 	std::string RealVariable::getType()

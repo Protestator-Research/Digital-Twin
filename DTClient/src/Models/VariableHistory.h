@@ -7,21 +7,37 @@
 
 #include <deque>
 #include <optional>
+#include <vector>
 
 #include <QDateTime>
 #include <QHash>
+#include <QList>
 #include <QObject>
+#include <QSet>
 #include <QString>
 
 #include <Model/State/StateTypes.h>
 
 namespace DigitalTwin::Client {
     /**
-     * One recorded value of a variable.
+     * A named parameter of a recorded function call.
+     */
+    struct CallParameter {
+        QString Name;
+        Model::VariableValue Value;
+    };
+
+    /**
+     * One recorded value of a variable, or one recorded call of a function (path <variablePath>/<functionName>).
      */
     struct VariableSample {
         QDateTime Time;   // UTC, millisecond precision
-        Model::VariableValue Value;
+        Model::VariableValue Value;   // not set for a call
+        /** Per path: starts at 1, +1 per accepted sample; keeps counting when old samples are dropped. */
+        qint64 Seq = 0;
+        /** True for a function call: the parameters are in `Parameters`, `Value` is empty. */
+        bool IsCall = false;
+        std::vector<CallParameter> Parameters;
     };
 
     /**
@@ -48,6 +64,20 @@ namespace DigitalTwin::Client {
         [[nodiscard]] qsizetype sampleCount(const QString& path) const;
         /** The samples of a variable, oldest first. Empty for a variable without samples. */
         [[nodiscard]] const std::deque<VariableSample>& samples(const QString& path) const;
+        /** Seq of the newest sample of the path (= number of samples accepted so far); 0 without samples. */
+        [[nodiscard]] qint64 lastSeq(const QString& path) const;
+        /** True if the path is the path of a function (calls were recorded for it). */
+        [[nodiscard]] bool isCallPath(const QString& path) const;
+        /** All paths that have samples (variables and functions), unordered. */
+        [[nodiscard]] QList<QString> paths() const;
+
+        /**
+         * Parses the JSON payload of a function call ({"time_point": ..., "parameters": [{"name": ..., <value fields>}]},
+         * see DTClientUI/core/src/payload.rs) into its parameters. Nothing for a payload that is not a valid call.
+         * Value shapes: boolean, integer, real, "n/d" (Rational), other text (String), real_value / imaginary_value
+         * (Complex).
+         */
+        static std::optional<std::vector<CallParameter>> parseCallPayload(const std::string& payload);
 
         /**
          * The value as a number for a diagram. Real and Integer (a big Integer is stored as text), Boolean (0 or 1)
@@ -70,8 +100,12 @@ namespace DigitalTwin::Client {
         void sampleAdded(const QString& path);
 
     private:
+        void push(const QString& path, VariableSample sample);
+
         qsizetype MaxSamples;
         QHash<QString, std::deque<VariableSample>> Samples;
+        QHash<QString, qint64> LastSeq;
+        QSet<QString> CallPaths;
     };
 }
 

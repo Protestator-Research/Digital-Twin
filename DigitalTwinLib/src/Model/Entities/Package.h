@@ -5,6 +5,7 @@
 #include <vector>
 
 #include "ICollectionType.h"
+#include "ElementOwner.h"
 #include "IDigitalTwinElement.h"
 
 #include "../../cpp_digital_twin_lib_global.h"
@@ -26,7 +27,8 @@ namespace DigitalTwin::Model {
 		void appendAttribute(IVariable* variable) override;
 		void appendMeasurable(IVariable* variable) override;
 		void appendControllable(IVariable* variable) override;
-		void instantiateComponent(std::string instanceName, std::string componentName);
+		/** Adds an instance of the component definition `componentName`. The instance belongs to `owner`. */
+		void instantiateComponent(std::string instanceName, std::string componentName, ElementOwner& owner);
 
 		Component* getComponentDefinition(std::string name);
 		Port* getPort(std::string name);
@@ -45,6 +47,7 @@ namespace DigitalTwin::Model {
 		std::vector<Function*> getAllFunctions();
 
 	private:
+		// Not owned, like the maps of ICollectionType: the elements belong to the ElementOwner of the model.
 		std::map<std::string, Component*> ComponentDefinitions;
 		std::map<std::string, Port*> PortDefinitions;
 		std::map<std::string, Component*> IndividualInstances;

@@ -12,6 +12,7 @@ add_library(DigitalTwinLib
         src/Model/Entities/Variables/Variable.cpp
         src/Model/Entities/Variables/Variable.hpp
         src/Model/Entities/IDigitalTwinElement.h
+        src/Model/Entities/ElementOwner.h
         src/cpp_digital_twin_lib_global.h
         src/Model/SupportedTypes/SupportedTypes.h
         src/Model/Entities/Port.cpp

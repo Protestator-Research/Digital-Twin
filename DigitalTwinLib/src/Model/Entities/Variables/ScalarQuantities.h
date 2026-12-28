@@ -17,7 +17,7 @@ namespace DigitalTwin::Model
         explicit ScalarQuantities(std::string name);
         //explicit ScalarQuantities(const std::string & name, );
 
-        IVariable* copy() override;
+        std::unique_ptr<IVariable> copy() override;
         std::string getType() override;
 
         ValueType getValueType() const override;

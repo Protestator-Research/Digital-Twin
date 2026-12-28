@@ -20,7 +20,7 @@ namespace DigitalTwin::Model
         void setValue(const bool &value);
 
 	    
-	    IVariable* copy() override;
+	    std::unique_ptr<IVariable> copy() override;
 	    std::string getType() override;
 
         ValueType getValueType() const override;
