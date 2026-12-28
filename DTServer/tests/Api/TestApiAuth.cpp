@@ -22,8 +22,8 @@
 #include "Api/Docs.h"
 #include "Api/ApiTestSupport.h"
 
-using namespace DIGITAL_TWIN_SERVER;
-using namespace DIGITAL_TWIN_SERVER::ApiTest;
+using namespace DigitalTwin::Server;
+using namespace DigitalTwin::Server::ApiTest;
 using nlohmann::json;
 using namespace std::chrono_literals;
 

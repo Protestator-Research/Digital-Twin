@@ -5,7 +5,7 @@
 #include <string>
 #include <string_view>
 
-namespace DIGITAL_TWIN_SERVER
+namespace DigitalTwin::Server
 {
     /**
      * The URL for log messages: a `user:password@` part is replaced by `***@` (port of `redact_url` in

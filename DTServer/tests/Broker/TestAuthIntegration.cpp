@@ -17,7 +17,7 @@
 #include "Broker/IntegrationSupport.h"
 #include "Logging/Log.h"
 
-namespace DIGITAL_TWIN_SERVER::Testing
+namespace DigitalTwin::Server::Testing
 {
     namespace
     {

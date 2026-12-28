@@ -16,7 +16,7 @@
 #include <thread>
 #include <vector>
 
-namespace DIGITAL_TWIN_SERVER::TestSupport
+namespace DigitalTwin::Server::TestSupport
 {
     struct RecordedRequest
     {

@@ -8,7 +8,7 @@
 #include <array>
 #include <string_view>
 
-namespace DIGITAL_TWIN_SERVER::ApiSql
+namespace DigitalTwin::Server::ApiSql
 {
     inline constexpr std::string_view Projects =
         "SELECT project_id, name, first_seen FROM project ORDER BY first_seen, project_id";

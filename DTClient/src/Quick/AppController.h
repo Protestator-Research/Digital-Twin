@@ -18,7 +18,7 @@
 #include <QtConcurrent/QtConcurrentRun>
 #include <QtQml/qqmlregistration.h>
 
-namespace BACKEND_COMMUNICATION {
+namespace DigitalTwin::Backend::Communication {
     class CommunicationService;
 }
 
@@ -189,7 +189,7 @@ namespace DigitalTwin::Client {
         TwinSessionModel* Twins;
         ExportService* Exporter;
 
-        BACKEND_COMMUNICATION::CommunicationService* Backend = nullptr;
+        DigitalTwin::Backend::Communication::CommunicationService* Backend = nullptr;
         MQTTConnectionThread* Connection = nullptr;
         DigitalTwin::DigitalTwinManager* Manager = nullptr;
         QString BuiltRestAddress;

@@ -13,7 +13,7 @@
 #include "Broker/PgSessionWriter.h"
 #include "Logging/Log.h"
 
-namespace DIGITAL_TWIN_SERVER
+namespace DigitalTwin::Server
 {
     using Kind = SessionStoreError::Kind;
 

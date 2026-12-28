@@ -60,7 +60,7 @@
 
 #include "Hub/Message.h"
 
-namespace DIGITAL_TWIN_SERVER
+namespace DigitalTwin::Server
 {
     enum class HubError
     {

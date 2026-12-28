@@ -25,7 +25,7 @@
 #include "Broker/BrokerTestSupport.h"
 #include "Broker/IntegrationSupport.h"
 
-namespace DIGITAL_TWIN_SERVER::Testing
+namespace DigitalTwin::Server::Testing
 {
     namespace asio = boost::asio;
 
@@ -616,7 +616,7 @@ namespace DIGITAL_TWIN_SERVER::Testing
     }
 }
 
-namespace DIGITAL_TWIN_SERVER::Testing
+namespace DigitalTwin::Server::Testing
 {
     TEST(ConnectionLog, NetworkStringsAreQuotedAndEscaped)
     {

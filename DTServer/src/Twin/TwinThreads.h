@@ -19,7 +19,7 @@
 
 #include "Logging/Log.h"
 
-namespace DIGITAL_TWIN_SERVER::TwinDetail
+namespace DigitalTwin::Server::TwinDetail
 {
     using SteadyClock = std::chrono::steady_clock;
 

@@ -14,7 +14,7 @@
 #include "Logging/Redact.h"
 #include "Logging/Text.h"
 
-namespace DIGITAL_TWIN_SERVER
+namespace DigitalTwin::Server
 {
     namespace
     {

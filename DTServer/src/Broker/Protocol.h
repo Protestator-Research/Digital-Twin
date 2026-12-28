@@ -10,7 +10,7 @@
 
 #include "Logging/Text.h"
 
-namespace DIGITAL_TWIN_SERVER
+namespace DigitalTwin::Server
 {
     /** Identifier of a session inside the broker (starts at 1 and counts up); used by the subscriptions and the store. */
     using SessionId = std::uint64_t;

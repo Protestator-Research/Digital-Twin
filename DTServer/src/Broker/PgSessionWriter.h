@@ -19,7 +19,7 @@
 
 #include "Broker/PgSessionLogic.h"
 
-namespace DIGITAL_TWIN_SERVER
+namespace DigitalTwin::Server
 {
     /**
      * A change the database cannot take because of its data (the equivalent of the Rust `sqlx::Error::Encode`, or of

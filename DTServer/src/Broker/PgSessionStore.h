@@ -28,7 +28,7 @@
 #include "Broker/Limits.h"
 #include "Broker/SessionStore.h"
 
-namespace DIGITAL_TWIN_SERVER
+namespace DigitalTwin::Server
 {
     /** The state shared with the threads of the store (private to PgSessionStore.cpp). */
     struct PgSessionStoreState;

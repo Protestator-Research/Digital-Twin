@@ -8,7 +8,7 @@
 #include "Logging/Text.h"
 #include "Payload/Json.h"
 
-namespace DIGITAL_TWIN_SERVER
+namespace DigitalTwin::Server
 {
     using PayloadJson::Json;
 
@@ -591,7 +591,7 @@ namespace DIGITAL_TWIN_SERVER
         return V;
     }
 
-    Value Value::rational(DIGITAL_TWIN_SERVER::Rational Fract)
+    Value Value::rational(DigitalTwin::Server::Rational Fract)
     {
         Value V;
         V.Type = Kind::Rational;
@@ -692,4 +692,4 @@ namespace DIGITAL_TWIN_SERVER
         }
         return Result;
     }
-} // namespace DIGITAL_TWIN_SERVER
+} // namespace DigitalTwin::Server

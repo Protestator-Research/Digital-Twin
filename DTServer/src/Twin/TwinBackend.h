@@ -20,7 +20,7 @@
 #include <variant>
 #include <vector>
 
-namespace DIGITAL_TWIN_SERVER
+namespace DigitalTwin::Server
 {
     /** A UUID in its canonical lower-case text form (`xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx`); validated by the caller. */
     using Uuid = std::string;

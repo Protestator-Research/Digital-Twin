@@ -30,7 +30,7 @@
 #include "Payload/PayloadError.h"
 #include "Payload/TimePoint.h"
 
-namespace DIGITAL_TWIN_SERVER
+namespace DigitalTwin::Server
 {
     // ---------------------------------------------------------------------------------------------------------------
     // Rational
@@ -155,7 +155,7 @@ namespace DIGITAL_TWIN_SERVER
         std::int64_t Integer = 0;
         bool Boolean = false;
         std::string Text;
-        DIGITAL_TWIN_SERVER::Rational Fraction;
+        DigitalTwin::Server::Rational Fraction;
         std::vector<FunctionParameter> Parameters;
 
         [[nodiscard]] static Value real(double Number);
@@ -163,7 +163,7 @@ namespace DIGITAL_TWIN_SERVER
         [[nodiscard]] static Value bigInteger(std::string Digits, double Approx);
         [[nodiscard]] static Value text(std::string Str);
         [[nodiscard]] static Value boolean(bool Flag);
-        [[nodiscard]] static Value rational(DIGITAL_TWIN_SERVER::Rational Fract);
+        [[nodiscard]] static Value rational(DigitalTwin::Server::Rational Fract);
         [[nodiscard]] static Value complex(double RealPart, double ImaginaryPart);
         [[nodiscard]] static Value function(std::vector<FunctionParameter> Params);
 
@@ -209,4 +209,4 @@ namespace DIGITAL_TWIN_SERVER
      * Natural and Positive are integers on the wire and are classified as Integer.
      */
     [[nodiscard]] PayloadResult<ValuePayload> classify(std::string_view Payload);
-} // namespace DIGITAL_TWIN_SERVER
+} // namespace DigitalTwin::Server

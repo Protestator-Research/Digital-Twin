@@ -40,7 +40,7 @@
 
 #include "Logging/Log.h"
 
-namespace DIGITAL_TWIN_SERVER
+namespace DigitalTwin::Server
 {
     namespace
     {
@@ -75,7 +75,7 @@ namespace DIGITAL_TWIN_SERVER
         // from a model that is still in use.
         struct Session
         {
-            std::unique_ptr<BACKEND_COMMUNICATION::CommunicationService> Communication;
+            std::unique_ptr<DigitalTwin::Backend::Communication::CommunicationService> Communication;
             NoopMqttClient Mqtt;
             std::unique_ptr<DigitalTwin::DigitalTwinManager> Manager;
             // The session was created with an application key (the key is in State::ApplicationKeys).
@@ -280,7 +280,7 @@ namespace DIGITAL_TWIN_SERVER
                         if (Http->httpErrorCode() == 401)
                             return redactApplicationKeys(Http->serverErrorCode());
                 }
-                return redactApplicationKeys(BACKEND_COMMUNICATION::CommunicationService::describeBackendError(E));
+                return redactApplicationKeys(DigitalTwin::Backend::Communication::CommunicationService::describeBackendError(E));
             }
             catch (...)
             {
@@ -732,7 +732,7 @@ namespace DIGITAL_TWIN_SERVER
         std::shared_ptr<Session> newSession(const std::string &Url, std::uint16_t Port)
         {
             auto NewOne = std::make_shared<Session>();
-            NewOne->Communication = std::make_unique<BACKEND_COMMUNICATION::CommunicationService>(
+            NewOne->Communication = std::make_unique<DigitalTwin::Backend::Communication::CommunicationService>(
                 Url, static_cast<unsigned int>(Port), "");
             return NewOne;
         }

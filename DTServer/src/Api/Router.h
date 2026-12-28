@@ -29,7 +29,7 @@
 #include "Api/Database.h"
 #include "Api/HttpTypes.h"
 
-namespace DIGITAL_TWIN_SERVER
+namespace DigitalTwin::Server
 {
     class ApiRouter
     {

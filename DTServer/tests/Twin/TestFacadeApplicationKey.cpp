@@ -15,8 +15,8 @@
 #include <string>
 #include <thread>
 
-using namespace DIGITAL_TWIN_SERVER;
-using DIGITAL_TWIN_SERVER::TestSupport::FakeHttpServer;
+using namespace DigitalTwin::Server;
+using DigitalTwin::Server::TestSupport::FakeHttpServer;
 
 namespace
 {

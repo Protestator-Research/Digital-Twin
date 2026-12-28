@@ -44,7 +44,7 @@
 #include "Logging/Log.h"
 #include "Logging/Text.h"
 
-namespace DIGITAL_TWIN_SERVER
+namespace DigitalTwin::Server
 {
     namespace asio = boost::asio;
     using tcp = asio::ip::tcp;

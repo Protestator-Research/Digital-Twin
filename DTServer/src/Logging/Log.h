@@ -43,7 +43,7 @@
 #include <string_view>
 #include <vector>
 
-namespace DIGITAL_TWIN_SERVER
+namespace DigitalTwin::Server
 {
     enum class LogLevel
     {
@@ -143,14 +143,14 @@ namespace DIGITAL_TWIN_SERVER
 
 // The `if (...) {} else` form keeps the macro safe inside an unbraced if/else and skips the operands when disabled.
 #define DT_LOG_AT(LEVEL)                                                                                           \
-    if (!::DIGITAL_TWIN_SERVER::Log::enabled(LEVEL))                                                               \
+    if (!::DigitalTwin::Server::Log::enabled(LEVEL))                                                               \
     {                                                                                                              \
     }                                                                                                              \
     else                                                                                                           \
-        ::DIGITAL_TWIN_SERVER::LogLine(LEVEL).stream()
+        ::DigitalTwin::Server::LogLine(LEVEL).stream()
 
-#define DT_LOG_TRACE() DT_LOG_AT(::DIGITAL_TWIN_SERVER::LogLevel::Trace)
-#define DT_LOG_DEBUG() DT_LOG_AT(::DIGITAL_TWIN_SERVER::LogLevel::Debug)
-#define DT_LOG_INFO() DT_LOG_AT(::DIGITAL_TWIN_SERVER::LogLevel::Info)
-#define DT_LOG_WARN() DT_LOG_AT(::DIGITAL_TWIN_SERVER::LogLevel::Warn)
-#define DT_LOG_ERROR() DT_LOG_AT(::DIGITAL_TWIN_SERVER::LogLevel::Error)
+#define DT_LOG_TRACE() DT_LOG_AT(::DigitalTwin::Server::LogLevel::Trace)
+#define DT_LOG_DEBUG() DT_LOG_AT(::DigitalTwin::Server::LogLevel::Debug)
+#define DT_LOG_INFO() DT_LOG_AT(::DigitalTwin::Server::LogLevel::Info)
+#define DT_LOG_WARN() DT_LOG_AT(::DigitalTwin::Server::LogLevel::Warn)
+#define DT_LOG_ERROR() DT_LOG_AT(::DigitalTwin::Server::LogLevel::Error)

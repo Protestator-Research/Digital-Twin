@@ -2,7 +2,7 @@
 
 #include <cstdio>
 
-namespace DIGITAL_TWIN_SERVER
+namespace DigitalTwin::Server
 {
     namespace
     {
@@ -91,4 +91,4 @@ namespace DIGITAL_TWIN_SERVER
         const sys_days Days{Date};
         return TimePoint{Days + hours{Hour} + minutes{Minute} + seconds{Second} + milliseconds{Millis}};
     }
-} // namespace DIGITAL_TWIN_SERVER
+} // namespace DigitalTwin::Server

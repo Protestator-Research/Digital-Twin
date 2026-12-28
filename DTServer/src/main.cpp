@@ -4,5 +4,5 @@
 
 int main(int Argc, char **Argv)
 {
-    return DIGITAL_TWIN_SERVER::runServer(Argc, Argv);
+    return DigitalTwin::Server::runServer(Argc, Argv);
 }

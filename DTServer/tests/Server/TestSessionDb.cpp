@@ -27,10 +27,10 @@
 #include "Broker/PgSessionWriter.h"
 #include "Server/ServerTestSupport.h"
 
-using namespace DIGITAL_TWIN_SERVER;
-using namespace DIGITAL_TWIN_SERVER::Testing;
+using namespace DigitalTwin::Server;
+using namespace DigitalTwin::Server::Testing;
 using namespace std::chrono_literals;
-using DIGITAL_TWIN_SERVER::ServerTest::environment;
+using DigitalTwin::Server::ServerTest::environment;
 
 namespace
 {

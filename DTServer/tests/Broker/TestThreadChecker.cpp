@@ -11,7 +11,7 @@
 #include <thread>
 #include <utility>
 
-using namespace DIGITAL_TWIN_SERVER;
+using namespace DigitalTwin::Server;
 namespace asio = boost::asio;
 
 TEST(ThreadCheckerTest, TheFirstThreadBindsAndAnotherThreadIsRefused)

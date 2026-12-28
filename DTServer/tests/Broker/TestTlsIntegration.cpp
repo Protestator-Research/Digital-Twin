@@ -20,7 +20,7 @@
 #include "Broker/PahoSupport.h"
 #include "Broker/TlsTestSupport.h"
 
-namespace DIGITAL_TWIN_SERVER::Testing
+namespace DigitalTwin::Server::Testing
 {
     namespace
     {

@@ -27,7 +27,7 @@
 
 #include "Broker/Protocol.h"
 
-namespace DIGITAL_TWIN_SERVER
+namespace DigitalTwin::Server
 {
     using WireBytes = std::vector<std::uint8_t>;
 

@@ -4,7 +4,7 @@
 
 #include "Broker/Topic.h"
 
-namespace DIGITAL_TWIN_SERVER
+namespace DigitalTwin::Server
 {
     AddResult SubscriptionStore::add(SessionId Session, std::string_view Filter, std::size_t MaxSubscriptions)
     {

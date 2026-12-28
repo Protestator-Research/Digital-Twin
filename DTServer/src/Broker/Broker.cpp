@@ -15,7 +15,7 @@
 
 #include "Logging/Log.h"
 
-namespace DIGITAL_TWIN_SERVER
+namespace DigitalTwin::Server
 {
     namespace
     {

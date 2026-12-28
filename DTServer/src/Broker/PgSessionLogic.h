@@ -23,7 +23,7 @@
 
 #include "Broker/SessionStore.h"
 
-namespace DIGITAL_TWIN_SERVER
+namespace DigitalTwin::Server
 {
     /** Tuning constants of the store (the values of the Rust store). */
     namespace PgSessionConfig

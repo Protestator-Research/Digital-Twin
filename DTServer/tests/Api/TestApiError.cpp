@@ -11,7 +11,7 @@
 #include "Api/ApiTestSupport.h"
 #include "Logging/Log.h"
 
-using namespace DIGITAL_TWIN_SERVER;
+using namespace DigitalTwin::Server;
 
 TEST(ApiError, ErrorsMapToStatusAndJson)
 {

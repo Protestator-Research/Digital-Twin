@@ -23,7 +23,7 @@
 
 #include "Twin/TwinBackend.h"
 
-namespace DIGITAL_TWIN_SERVER
+namespace DigitalTwin::Server
 {
     class FacadeBackend final : public TwinBackend
     {

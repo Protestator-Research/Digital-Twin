@@ -23,7 +23,7 @@
 #include "Broker/Topic.h"
 #include "Logging/Log.h"
 
-namespace DIGITAL_TWIN_SERVER
+namespace DigitalTwin::Server
 {
     std::string quotedForLog(std::string_view Text)
     {

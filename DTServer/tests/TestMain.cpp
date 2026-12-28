@@ -29,7 +29,7 @@ int main(int Argc, char **Argv)
 {
     testing::InitGoogleTest(&Argc, Argv);
     // only warnings and errors (the broker logs every connection at info level), unless DT_LOG asks for more
-    DIGITAL_TWIN_SERVER::Log::setLevel(DIGITAL_TWIN_SERVER::LogLevel::Warn);
+    DigitalTwin::Server::Log::setLevel(DigitalTwin::Server::LogLevel::Warn);
     char *Wanted = nullptr;
 #ifdef _WIN32
     std::size_t Length = 0;
@@ -39,7 +39,7 @@ int main(int Argc, char **Argv)
         Wanted = strdup(Value);
 #endif
     if (Wanted != nullptr && *Wanted != '\0')
-        DIGITAL_TWIN_SERVER::Log::initFromValue(Wanted); // the server's own parser
+        DigitalTwin::Server::Log::initFromValue(Wanted); // the server's own parser
     std::free(Wanted);
     ::testing::AddGlobalTestEnvironment(new CurlEnvironment);
     return RUN_ALL_TESTS();

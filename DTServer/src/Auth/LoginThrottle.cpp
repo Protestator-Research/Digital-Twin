@@ -3,7 +3,7 @@
 #include <algorithm>
 #include <utility>
 
-namespace DIGITAL_TWIN_SERVER
+namespace DigitalTwin::Server
 {
     using SteadyTime = std::chrono::steady_clock::time_point;
 

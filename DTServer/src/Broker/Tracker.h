@@ -13,7 +13,7 @@
 #include <boost/asio/ip/address.hpp>
 #include <boost/asio/ip/tcp.hpp>
 
-namespace DIGITAL_TWIN_SERVER
+namespace DigitalTwin::Server
 {
     using IpAddress = boost::asio::ip::address;
 

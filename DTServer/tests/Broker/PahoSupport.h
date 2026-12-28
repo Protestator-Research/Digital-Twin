@@ -19,7 +19,7 @@
 
 #include "Broker/IntegrationSupport.h"
 
-namespace DIGITAL_TWIN_SERVER::Testing
+namespace DigitalTwin::Server::Testing
 {
     /** A message a Paho client received. */
     struct PahoMessage

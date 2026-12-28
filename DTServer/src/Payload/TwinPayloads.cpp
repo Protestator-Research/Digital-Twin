@@ -2,7 +2,7 @@
 
 #include "Payload/Json.h"
 
-namespace DIGITAL_TWIN_SERVER
+namespace DigitalTwin::Server
 {
     using PayloadJson::Json;
 
@@ -157,4 +157,4 @@ namespace DIGITAL_TWIN_SERVER
         J["qualified_name"] = QualifiedName;
         return PayloadJson::dump(J);
     }
-} // namespace DIGITAL_TWIN_SERVER
+} // namespace DigitalTwin::Server

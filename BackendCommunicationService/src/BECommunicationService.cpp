@@ -35,7 +35,7 @@
 #include "entities/DigitalTwin.h"
 
 
-namespace BACKEND_COMMUNICATION {
+namespace DigitalTwin::Backend::Communication {
     namespace {
         /**
          * Joins the parts of an url with exactly one '/' between them and a trailing '/'.

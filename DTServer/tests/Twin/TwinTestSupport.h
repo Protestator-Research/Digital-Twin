@@ -41,7 +41,7 @@
 
 namespace TwinTest
 {
-    using namespace DIGITAL_TWIN_SERVER;
+    using namespace DigitalTwin::Server;
     using std::chrono::milliseconds;
 
     /** The limit for everything that must happen; only reached when a test fails. */

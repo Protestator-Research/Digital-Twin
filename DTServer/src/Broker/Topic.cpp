@@ -3,7 +3,7 @@
 #include <algorithm>
 #include <cstddef>
 
-namespace DIGITAL_TWIN_SERVER
+namespace DigitalTwin::Server
 {
     std::vector<std::string_view> splitTopic(std::string_view Text)
     {

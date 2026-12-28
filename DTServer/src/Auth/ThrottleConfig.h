@@ -7,7 +7,7 @@
 #include <cstddef>
 #include <cstdint>
 
-namespace DIGITAL_TWIN_SERVER
+namespace DigitalTwin::Server
 {
     /** Longest `Window` / `Block` that is used; longer configured values are clamped (no overflow in time arithmetic). */
     inline constexpr std::chrono::milliseconds THROTTLE_MAX_DURATION = std::chrono::hours(24 * 365 * 100);

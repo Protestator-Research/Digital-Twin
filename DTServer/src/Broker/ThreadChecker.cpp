@@ -5,7 +5,7 @@
 #include <cstdlib>
 #endif
 
-namespace DIGITAL_TWIN_SERVER
+namespace DigitalTwin::Server
 {
     void ThreadChecker::check([[maybe_unused]] const char *Where) const
     {

@@ -14,7 +14,7 @@
 
 #include <boost/asio/ssl/context.hpp>
 
-namespace DIGITAL_TWIN_SERVER
+namespace DigitalTwin::Server
 {
     /** Name of the option of the certificate chain, as it appears in error messages. */
     inline constexpr std::string_view TlsOptionChain = "instance.mqtt.cert_chain";

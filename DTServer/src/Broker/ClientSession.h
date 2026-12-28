@@ -32,7 +32,7 @@
 #include "Broker/ThreadChecker.h"
 #include "Hub/Message.h"
 
-namespace DIGITAL_TWIN_SERVER
+namespace DigitalTwin::Server
 {
     /** Every queue entry owns a packet identifier (1 to 65535), so the queue cannot be longer. */
     inline constexpr std::size_t MaxQueuedHardLimit = 65'535;

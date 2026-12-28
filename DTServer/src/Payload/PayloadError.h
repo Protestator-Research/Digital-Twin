@@ -7,7 +7,7 @@
 #include <utility>
 #include <variant>
 
-namespace DIGITAL_TWIN_SERVER
+namespace DigitalTwin::Server
 {
     enum class PayloadErrorKind
     {
@@ -78,4 +78,4 @@ namespace DIGITAL_TWIN_SERVER
     private:
         std::variant<T, PayloadError> Data;
     };
-} // namespace DIGITAL_TWIN_SERVER
+} // namespace DigitalTwin::Server

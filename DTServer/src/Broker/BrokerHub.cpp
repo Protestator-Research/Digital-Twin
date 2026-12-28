@@ -11,7 +11,7 @@
 #include "Broker/Codec.h"
 #include "Broker/Topic.h"
 
-namespace DIGITAL_TWIN_SERVER
+namespace DigitalTwin::Server
 {
     BrokerHub::BrokerHub(BrokerLimits Limits, ProtocolMode Protocol, boost::asio::any_io_executor Executor, DeliverFn Deliver)
         : Limits(Limits), Protocol(Protocol), Executor(std::move(Executor)), Deliver(std::move(Deliver))

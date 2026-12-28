@@ -45,7 +45,7 @@
 #include "Broker/SessionStore.h"
 #include "Hub/Message.h"
 
-namespace DIGITAL_TWIN_SERVER
+namespace DigitalTwin::Server
 {
     /** Bytes of a message that count against the queue limits: topic and payload. */
     inline std::size_t messageSize(const Message &Item)

@@ -52,7 +52,7 @@
 #include "Twin/TwinBackend.h"
 #include "Twin/TwinService.h"
 
-namespace DIGITAL_TWIN_SERVER
+namespace DigitalTwin::Server
 {
     /** The server could not start (exit code 1). The message is the one that was logged as error. */
     class ServerStartError : public std::runtime_error

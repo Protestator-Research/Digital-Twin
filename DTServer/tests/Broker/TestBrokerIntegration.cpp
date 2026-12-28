@@ -17,7 +17,7 @@
 #include "Broker/IntegrationSupport.h"
 #include "Broker/PahoSupport.h"
 
-namespace DIGITAL_TWIN_SERVER::Testing
+namespace DigitalTwin::Server::Testing
 {
     namespace
     {

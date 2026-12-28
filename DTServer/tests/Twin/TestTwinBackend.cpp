@@ -6,7 +6,7 @@
 #include <sstream>
 #include <string>
 
-using namespace DIGITAL_TWIN_SERVER;
+using namespace DigitalTwin::Server;
 
 TEST(UnavailableBackendTest, FailsEverything)
 {

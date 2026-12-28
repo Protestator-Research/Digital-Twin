@@ -9,7 +9,7 @@
 #include <span>
 #include <string_view>
 
-namespace DIGITAL_TWIN_SERVER
+namespace DigitalTwin::Server
 {
     /** One embedded file: its path relative to docs/api (with `/`) and its bytes. */
     struct EmbeddedFile

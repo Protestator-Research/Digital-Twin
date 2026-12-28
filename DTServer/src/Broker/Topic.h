@@ -7,7 +7,7 @@
 
 #include "Broker/Limits.h"
 
-namespace DIGITAL_TWIN_SERVER
+namespace DigitalTwin::Server
 {
     /** Splits a topic or filter into its levels. An empty string has one (empty) level. The views point into `Text`. */
     std::vector<std::string_view> splitTopic(std::string_view Text);

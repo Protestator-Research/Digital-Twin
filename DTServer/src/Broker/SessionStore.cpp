@@ -1,6 +1,6 @@
 #include "Broker/SessionStore.h"
 
-namespace DIGITAL_TWIN_SERVER
+namespace DigitalTwin::Server
 {
     std::string SessionDatabase::describe() const
     {

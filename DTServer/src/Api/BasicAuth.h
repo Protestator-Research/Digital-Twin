@@ -41,7 +41,7 @@
 #include "Auth/Authenticator.h"
 #include "Auth/LoginThrottle.h"
 
-namespace DIGITAL_TWIN_SERVER
+namespace DigitalTwin::Server
 {
     /** A check that takes longer is answered as "unavailable". */
     inline constexpr std::chrono::seconds API_AUTH_CHECK_TIMEOUT{10};

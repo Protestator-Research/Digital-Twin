@@ -42,7 +42,7 @@
 #include "Hub/Hub.h"
 #include "Hub/Message.h"
 
-namespace DIGITAL_TWIN_SERVER
+namespace DigitalTwin::Server
 {
     /**
      * The QoS the server's own publishes (Hub::publish) are distributed at. A subscriber gets the lower of this and

@@ -45,7 +45,7 @@
 #include "Broker/Tls.h"
 #include "Broker/Tracker.h"
 
-namespace DIGITAL_TWIN_SERVER
+namespace DigitalTwin::Server
 {
     /** A string from the network for the log: in quotes, with quote, backslash and control characters escaped (no log injection). */
     std::string quotedForLog(std::string_view Text);

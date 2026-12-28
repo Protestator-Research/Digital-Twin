@@ -13,7 +13,7 @@
 #include <atomic>
 #include <thread>
 
-namespace DIGITAL_TWIN_SERVER
+namespace DigitalTwin::Server
 {
     class ThreadChecker
     {

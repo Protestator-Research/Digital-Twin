@@ -2,7 +2,7 @@
 
 #include <utility>
 
-namespace DIGITAL_TWIN_SERVER
+namespace DigitalTwin::Server
 {
     IpAddress normalizeIp(const IpAddress &Address)
     {

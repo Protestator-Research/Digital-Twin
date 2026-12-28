@@ -26,7 +26,7 @@
 #include "Logging/Log.h"
 #include "Server/ServerApp.h"
 
-namespace DIGITAL_TWIN_SERVER::ServerTest
+namespace DigitalTwin::Server::ServerTest
 {
     namespace TT = ::TwinTest;
     using Json = nlohmann::json;

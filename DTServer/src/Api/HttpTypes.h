@@ -9,7 +9,7 @@
 #include <utility>
 #include <vector>
 
-namespace DIGITAL_TWIN_SERVER
+namespace DigitalTwin::Server
 {
     struct ApiRequest
     {

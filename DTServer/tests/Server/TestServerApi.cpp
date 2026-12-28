@@ -10,8 +10,8 @@
 #include <boost/asio/io_context.hpp>
 #include <boost/asio/ip/tcp.hpp>
 
-using namespace DIGITAL_TWIN_SERVER;
-using namespace DIGITAL_TWIN_SERVER::ServerTest;
+using namespace DigitalTwin::Server;
+using namespace DigitalTwin::Server::ServerTest;
 
 namespace
 {
