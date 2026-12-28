@@ -11,6 +11,8 @@
 #include <Model/Entities/Function.h>
 #include <QVariant>
 #include <any>
+#include <optional>
+#include <string>
 
 #include "Model/Entities/Package.h"
 
@@ -42,6 +44,13 @@ namespace DigitalTwin::Client {
         void appendPakage(DigitalTwin::Model::Package* package);
         DigitalTwin::Model::Package* getPackage() const;
 
+        /**
+         * Path of a variable item relative to the twin (names of the packages, components and the variable joined
+         * with '/'; the grouping nodes of the tree are skipped), i.e. the path the model tree and the MQTT topic
+         * use. Nothing for items that are no variables and for variables inside the component definitions of a
+         * package, which are templates without a state. The path is not checked against the model.
+         */
+        std::optional<std::string> variablePath() const;
 
     private:
         void generateComponentView();

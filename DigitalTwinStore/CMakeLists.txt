@@ -27,6 +27,15 @@ target_link_libraries(DigitalTwinStore
         PRIVATE libpqxx::pqxx
         PUBLIC Threads::Threads)
 
+# Conan's static libpq may be built with GSSAPI support (auto-enabled when krb5 is installed), but the
+# Conan package does not declare it as a system lib. Link it explicitly, after libpqxx/libpq on the link line.
+if(UNIX AND NOT APPLE)
+    find_library(DT_GSSAPI_KRB5_LIBRARY gssapi_krb5)
+    if(DT_GSSAPI_KRB5_LIBRARY)
+        target_link_libraries(DigitalTwinStore PRIVATE ${DT_GSSAPI_KRB5_LIBRARY})
+    endif()
+endif()
+
 file(GLOB_RECURSE _source_list *.cpp* *.h* *.hpp*)
 foreach(_source IN ITEMS ${_source_list})
     get_filename_component(_source_path "${_source}" PATH)

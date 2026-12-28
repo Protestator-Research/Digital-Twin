@@ -60,6 +60,7 @@
 #include "MQTT/entities/values/RealValueEntity.h"
 #include "MQTT/entities/values/StringValueEntity.h"
 #include "MQTT/entities/FunctionValueEntity.h"
+#include "MQTT/entities/values/NaturalValueEntity.h"
 #include "State/ModelTree.h"
 #include "State/StateTracking.h"
 
@@ -128,14 +129,14 @@ namespace DigitalTwin::Model {
 		auto variableToBeEdited = getVariableWithAddress(variablePath);
 		if (isReturnPath && variableToBeEdited != nullptr && variableToBeEdited->getFunctionInvovation() == nullptr)
 			variableToBeEdited = nullptr;
-		if (variableToBeEdited!=nullptr)
+		if (variableToBeEdited != nullptr)
 		{
 			auto& tracking = stateTracking();
 			const StateTracking::Scope recording(tracking);
 			//std::cout << "Variable found?" << std::endl;
 			//std::cout << "Varialbe To Be Edited: " << variableToBeEdited->getName() <<std::endl;
-			const std::string &type = variableToBeEdited->getType();
-			if (type== "BooelanVariable")
+			const std::string& type = variableToBeEdited->getType();
+			if (type == "BooleanVariable")
 			{
 				auto json_value = DigitalTwin::Communication::BooleanValueEntity(payload);
 				result.timePoint = json_value.getTimepoint();
@@ -173,7 +174,7 @@ namespace DigitalTwin::Model {
 			}
 			if (type == "StringVariable")
 			{
-				auto json_value = DigitalTwin::Communication::StringValueEntity(payload);
+				auto json_value = DigitalTwin::Communication::StringValueEntity::fromJson(payload);
 				result.timePoint = json_value.getTimepoint();
 				dynamic_cast<StringVariable*>(variableToBeEdited)->setValue(json_value.getValue());
 			}
@@ -181,6 +182,27 @@ namespace DigitalTwin::Model {
 			//TODO Some Variable Types are missing that need to be filled.
 
 			result.changes = tracking.collectChanges(variableToBeEdited, variablePath);
+
+			// A function that fired (every one of its arguments delivered a new value since its last firing, possibly
+			// over several updates, see StateTracking) carries new parameter values. The topic is the same one
+			// getElementValueEntities uses: <path of the return variable>/<function name>.
+			for (const auto& triggered : tracking.collectTriggeredFunctions())
+			{
+				try
+				{
+					const auto entity = createFunctionValueEntity(triggered.function, result.timePoint);
+					if (!entity)
+						continue;
+					const auto json = entity->getJson();
+					for (const auto& returnPath : triggered.returnVariablePaths)
+						result.functionCalls.emplace_back(returnPath + "/" + triggered.function->getName(), json);
+				}
+				catch (const std::exception& e)
+				{
+					// The value is already set, a failing payload must not make the update fail.
+					std::cerr << "Function " << triggered.function->getName() << " is not published: " << e.what() << std::endl;
+				}
+			}
 		}
 		else
 			std::cout << "Error in Variable search. Variable not found." << std::endl;
@@ -202,6 +224,9 @@ namespace DigitalTwin::Model {
 		return stateTracking().snapshot();
 	}
 
+	// Limitation: the arguments of functions that were registered at runtime (registerFunction) are linked variables
+	// and are not updated here, because restoring sets values without propagation. They keep their old values until
+	// the linked variable changes. The server restores only before functions can be registered.
 	size_t DigitalTwinModel::restoreState(const std::vector<VariableState>& state)
 	{
 		return stateTracking().restore(state);
@@ -261,7 +286,7 @@ namespace DigitalTwin::Model {
 		return std::make_shared<IntegerValueEntity>(0); // Provisional default for unknown variable types.
 	}
 
-	std::shared_ptr<DigitalTwin::Communication::FunctionValueEntity> DigitalTwinModel::createFunctionValueEntity(Function* function)
+	std::shared_ptr<DigitalTwin::Communication::FunctionValueEntity> DigitalTwinModel::createFunctionValueEntity(Function* function, std::optional<std::chrono::system_clock::time_point> timePoint)
 	{
 		if (!function)
 			return nullptr;
@@ -280,6 +305,8 @@ namespace DigitalTwin::Model {
 				throw std::invalid_argument("function '" + function->getName() + "' has an unresolved argument for parameter '" + names[i] + "'");
 			parameters.emplace_back(names[i], createValueEntity(parameter));
 		}
+		if (timePoint)
+			return std::make_shared<DigitalTwin::Communication::FunctionValueEntity>(std::move(parameters), *timePoint);
 		return std::make_shared<DigitalTwin::Communication::FunctionValueEntity>(std::move(parameters));
 	}
 
@@ -347,9 +374,9 @@ namespace DigitalTwin::Model {
 		auto namespaceRepresentation = std::dynamic_pointer_cast<KerML::Entities::Namespace>(element);
 		auto package = std::dynamic_pointer_cast<KerML::Entities::Package>(element);
 		auto partDefintion = std::dynamic_pointer_cast<SysMLv2::Entities::PartDefinition>(element);
-		
-		
-		if ((namespaceRepresentation)&&(namespaceRepresentation->getType()=="Namespace"))
+
+
+		if ((namespaceRepresentation) && (namespaceRepresentation->getType() == "Namespace"))
 		{
 			for (const auto& elem : namespaceRepresentation->ownedMember())
 			{
@@ -358,7 +385,7 @@ namespace DigitalTwin::Model {
 			return;
 		}
 
-		if ((package)&&(!partDefintion))
+		if ((package) && (!partDefintion))
 		{
 			auto newParent = new Package(package->declaredName().value());
 			storePackageInModel(parent, newParent);
@@ -424,10 +451,10 @@ namespace DigitalTwin::Model {
 					{
 						type = getElementTypeOfMetaDataUsage(metadataUsage);
 					}
-					const auto operatorExpression = std::dynamic_pointer_cast<KerML::Entities::OperatorExpression > (elem);
+					const auto operatorExpression = std::dynamic_pointer_cast<KerML::Entities::OperatorExpression> (elem);
 					if (operatorExpression)
 					{
-						
+
 					}
 					const auto invocationExpression = std::dynamic_pointer_cast<KerML::Entities::InvocationExpression>(elem);
 					if ((invocationExpression) && (!operatorExpression))
@@ -437,7 +464,7 @@ namespace DigitalTwin::Model {
 							const auto definition = dynamic_cast<Function*>(getElementFromQualifiedName(qualifiedName));
 							if (!definition)
 								std::cerr << "Function " << qualifiedName << " invoked by variable " << variable->getName()
-									<< " is not (yet) part of the model, the variable gets no function topic." << std::endl;
+								<< " is not (yet) part of the model, the variable gets no function topic." << std::endl;
 							const auto invokedFunction = definition ? definition->invocate() : nullptr;
 							if (invokedFunction) {
 								for (const auto& arg : invocationExpression->argument())
@@ -447,6 +474,9 @@ namespace DigitalTwin::Model {
 									IVariable* connectedVariable = nullptr;
 									if (reference && reference->referent() && reference->referent()->qualifiedName().has_value())
 										connectedVariable = dynamic_cast<IVariable*>(getElementFromQualifiedName(reference->referent()->qualifiedName().value()));
+									if (connectedVariable == nullptr)
+										std::cerr << "Function " << qualifiedName << " invoked by variable " << variable->getName()
+										<< " has an unresolved argument, it waits for all arguments and therefore never fires." << std::endl;
 									invokedFunction->appendParameter(connectedVariable);
 								}
 								invokedFunction->setReturnVariable(variable);
@@ -594,30 +624,33 @@ namespace DigitalTwin::Model {
 
 		try
 		{
-			element=getFunctionWithAddress(address);
-		}catch (...)
+			element = getFunctionWithAddress(address);
+		}
+		catch (...)
 		{
-			element=nullptr;
+			element = nullptr;
 		}
 
 		if (!element)
 		{
 			try
 			{
-				element=getPackageWithAddress(address);
-			}catch (...)
+				element = getPackageWithAddress(address);
+			}
+			catch (...)
 			{
-				element=nullptr;
+				element = nullptr;
 			}
 		}
 		if (!element)
 		{
 			try
 			{
-				element=getVariableWithAddress(address);
-			}catch (...)
+				element = getVariableWithAddress(address);
+			}
+			catch (...)
 			{
-				element=nullptr;
+				element = nullptr;
 			}
 		}
 		if (!element)
@@ -625,9 +658,10 @@ namespace DigitalTwin::Model {
 			try
 			{
 				element = getComponentOrPackageWithAddress(address);
-			}catch (...)
+			}
+			catch (...)
 			{
-				element=nullptr;
+				element = nullptr;
 			}
 		}
 
@@ -681,6 +715,27 @@ namespace DigitalTwin::Model {
 		return SupportedTypes::NA;
 	}
 
+	DigitalTwin::Model::SupportedTypes DigitalTwinModel::getTypeOfInternalType(std::string value)
+	{
+		if (value == "RealVariable")
+			return SupportedTypes::REAL;
+		if (value == "BooleanVariable")
+			return SupportedTypes::BOOLEAN;
+		if (value == "StringVariable")
+			return SupportedTypes::STRING;
+		if (value == "IntegerVariable")
+			return SupportedTypes::INTEGER;
+		if (value == "ComplexVariable")
+			return SupportedTypes::COMPLEX;
+		if (value == "RationalVariable")
+			return SupportedTypes::RATIONAL;
+		//if (value == "ScalarValues::Natural")
+			//return SupportedTypes::NATURAL;
+		if (value == "PositiveVariable")
+			return SupportedTypes::POSITIVE;
+		return SupportedTypes::NA;
+	}
+
 	std::vector<IDigitalTwinElement*> DigitalTwinModel::getAllComponents() const {
 		std::vector<IDigitalTwinElement*> returnValue = std::vector<IDigitalTwinElement*>();
 
@@ -722,27 +777,27 @@ namespace DigitalTwin::Model {
 		// twin -> client) and <variable topic>/return (result, client -> twin); the plain variable topic is dropped.
 		// If the function entity cannot be created, only the plain variable topic is published.
 		const auto appendVariable = [this, &elements](const std::string& variableTopic, IVariable* variable)
-		{
-			const auto function = variable ? variable->getFunctionInvovation() : nullptr;
-			if (function)
 			{
-				const auto functionTopic = variableTopic + "/" + function->getName();
-				try
+				const auto function = variable ? variable->getFunctionInvovation() : nullptr;
+				if (function)
 				{
-					if (const auto entity = createFunctionValueEntity(function))
+					const auto functionTopic = variableTopic + "/" + function->getName();
+					try
 					{
-						elements.push_back(std::make_pair(functionTopic, entity));
-						elements.push_back(std::make_pair(variableTopic + "/" + RETURN_TOPIC, createValueEntity(variable)));
-						return;
+						if (const auto entity = createFunctionValueEntity(function))
+						{
+							elements.push_back(std::make_pair(functionTopic, entity));
+							elements.push_back(std::make_pair(variableTopic + "/" + RETURN_TOPIC, createValueEntity(variable)));
+							return;
+						}
+					}
+					catch (const std::invalid_argument& e)
+					{
+						std::cerr << "Function topic " << functionTopic << " is skipped: " << e.what() << std::endl;
 					}
 				}
-				catch (const std::invalid_argument& e)
-				{
-					std::cerr << "Function topic " << functionTopic << " is skipped: " << e.what() << std::endl;
-				}
-			}
-			elements.push_back(std::make_pair(variableTopic, createValueEntity(variable)));
-		};
+				elements.push_back(std::make_pair(variableTopic, createValueEntity(variable)));
+			};
 
 		for (const auto& element : PackageMap) {
 			const auto package = dynamic_cast<Package*>(element.second);
@@ -767,17 +822,20 @@ namespace DigitalTwin::Model {
 		return elements;
 	}
 
-	void DigitalTwinModel::registerFunction(DigitalTwin::Communication::FunctionRegistrationRequest* functionRegistrationRequest)
+	std::vector<std::pair<std::string, std::shared_ptr<DigitalTwin::Communication::ValueEntity>>> DigitalTwinModel::registerFunction(DigitalTwin::Communication::FunctionRegistrationRequest* functionRegistrationRequest)
 	{
-		std::string functionName = functionRegistrationRequest->getQualifiedName();
-		if (functionName.empty())
-			return;
-		std::cout<<"Registering Function: "<<functionName<<std::endl;
-		std::string functionPartsInDTCode = CPSBASELIB::STD_EXTENTION::StringExtention::replaceAll(functionName, "::", "/");
+		std::vector<std::pair<std::string, std::shared_ptr<DigitalTwin::Communication::ValueEntity>>> modelDelta;
+
+		std::string functionQualifiedName = functionRegistrationRequest->getQualifiedName();
+		if (functionQualifiedName.empty())
+			return {};
+
+		std::cout << "Registering Function: " << functionQualifiedName << std::endl;
+		std::string functionPartsInDTCode = CPSBASELIB::STD_EXTENTION::StringExtention::replaceAll(functionQualifiedName, "::", "/");
 
 		const auto parts = CPSBASELIB::STD_EXTENTION::StringExtention::splitString(functionPartsInDTCode, '/');
 		if (parts.empty())
-			return;
+			return {};
 
 		std::string componentPath = "";
 		for (size_t i = 0; i < parts.size() - 1; i++)
@@ -789,8 +847,107 @@ namespace DigitalTwin::Model {
 
 		const auto element = getComponentOrPackageWithAddress(componentPath);
 		if (element)
-			std::cout<<"Registration Element: "<<element->getName()<<std::endl;
+		{
+			std::cout << "Element Found: " << element->getName() << std::endl;
+			std::string functionName = parts.back();
 
+			// Resolve every variable first, so that an unknown path leaves no linked variable and no orphan function behind.
+			const auto resolve = [this](const std::string& qualifiedName) -> IVariable* {
+				try
+				{
+					return getVariableWithAddress(CPSBASELIB::STD_EXTENTION::StringExtention::replaceAll(qualifiedName, "::", "/"));
+				}
+				catch (const DigitalTwinAddressException&)
+				{
+					return nullptr;
+				}
+			};
+
+			std::vector<std::pair<std::string, IVariable*>> linkedArguments;   // formal parameter name, linked variable
+			for (const auto& parameter : functionRegistrationRequest->getLinkedVariablesWithQualifiedName())
+			{
+				const auto linkedArgument = resolve(parameter.second);
+				if (linkedArgument == nullptr)
+				{
+					std::cerr << "Function " << functionQualifiedName << " is not registered: argument " << parameter.second << " not found." << std::endl;
+					throw DigitalTwinAddressException();
+				}
+				linkedArguments.emplace_back(parameter.first, linkedArgument);
+			}
+
+			const std::string returnVariablePathFinal = CPSBASELIB::STD_EXTENTION::StringExtention::replaceAll(
+				functionRegistrationRequest->getLinkedReturnQualifiedName(), "::", "/");
+			const auto returnVariable = resolve(functionRegistrationRequest->getLinkedReturnQualifiedName());
+			if (returnVariable == nullptr)
+			{
+				std::cerr << "Function " << functionQualifiedName << " is not registered: return variable " << returnVariablePathFinal << " not found." << std::endl;
+				throw DigitalTwinAddressException();
+			}
+
+			auto function = new Function(functionName);
+
+			for (const auto& [parameterName, linkedArgument] : linkedArguments)
+			{
+				IVariable* argument = nullptr;
+				// An unknown linked variable gives no type, the argument stays unresolved (nullptr).
+				switch (getTypeOfInternalType(linkedArgument->getType()))
+				{
+				case BOOLEAN:
+					argument = new BooleanVariable(parameterName);
+					break;
+				case STRING:
+					argument = new StringVariable(parameterName);
+					break;
+				case COMPLEX:
+					argument = new ComplexVariable(parameterName);
+					break;
+				case REAL:
+					argument = new RealVariable(parameterName);
+					break;
+				case RATIONAL:
+					argument = new RationalVariable(parameterName);
+					break;
+				case INTEGER:
+					argument = new IntegerVariable(parameterName);
+					break;
+				case NATURAL:
+					argument = new IntegerVariable(parameterName);
+					break;
+				case POSITIVE:
+					argument = new PositiveVariable(parameterName);
+					break;
+				case NA:
+				default:
+					break;
+				}
+
+				// An unresolved argument is not linked (updateLinkedVariables would dereference it). The nullptr is
+				// still appended so that createFunctionValueEntity reports the unresolved argument as before. Such a
+				// function never fires, because it waits for all of its arguments.
+				if (argument == nullptr)
+					std::cerr << "Function " << functionQualifiedName << " has an unresolved argument for parameter '" << parameterName
+					<< "', it waits for all arguments and therefore never fires." << std::endl;
+				else
+				{
+					// Start with the current value; otherwise the payload carries the default until the linked variable changes.
+					argument->setStateValue(linkedArgument->getStateValue());
+					linkedArgument->addLinkToVariable(argument);
+				}
+				
+				function->appendParameter(argument);
+				function->appendParameterName(parameterName);
+			}
+
+
+			returnVariable->setFunctionInvocation(function);
+			// Needed by Function::trigger to reach the observer of the return variable.
+			function->setReturnVariable(returnVariable);
+			//element->appendFunction(function);
+			modelDelta.push_back(std::make_pair(returnVariablePathFinal + "/" + functionName, createFunctionValueEntity(function)));
+			modelDelta.push_back(std::make_pair(returnVariablePathFinal + "/" + "return", createValueEntity(returnVariable)));
+		}
+
+		return modelDelta;
 	}
 
 	Component* DigitalTwinModel::getComponentWithAddress(std::string address) {
@@ -844,12 +1001,12 @@ namespace DigitalTwin::Model {
 	{
 		auto parts = CPSBASELIB::STD_EXTENTION::StringExtention::splitString(address, '/');
 		std::string componentAddress = "";
-		for (size_t i = 0; i<parts.size()-1; i++)
+		for (size_t i = 0; i < parts.size() - 1; i++)
 		{
 			componentAddress += parts[i];
-			if (i < parts.size()-2)
+			if (i < parts.size() - 2)
 			{
-				componentAddress+="/";
+				componentAddress += "/";
 			}
 		}
 		const auto element = getComponentOrPackageWithAddress(componentAddress);

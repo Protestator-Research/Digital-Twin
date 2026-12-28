@@ -5,6 +5,7 @@
 #ifndef DIGITALTWIN_VARIABLE_H
 #define DIGITALTWIN_VARIABLE_H
 
+#include <algorithm>
 #include <vector>
 #include <boost/hana/value.hpp>
 
@@ -27,6 +28,14 @@ namespace DigitalTwin::Model {
 
         /** Called after the value was set. The observer must not change the variable. */
         virtual void variableChanged(IVariable& variable) = 0;
+
+        /**
+         * Called when an argument of a function that has this variable as return variable delivered a value, that is
+         * when the argument changed its value. This is a delivery, not yet a firing: whether the function is
+         * complete (every argument has delivered) is up to the observer. The default does nothing. The observer
+         * must not change the function.
+         */
+        virtual void functionTriggered(Function& /*function*/, IVariable& /*argument*/) {}
     };
 
     class CPPDIGITALTWINLIB_EXPORT IVariable : public IDigitalTwinElement {
@@ -42,6 +51,24 @@ namespace DigitalTwin::Model {
         void addLinkToVariable(IVariable* variable)
         {
             LinkedVariables.push_back(variable);
+        }
+
+        /**
+         * Registers a function that receives a delivery whenever the value of this variable changes (the variable is
+         * an argument of it). nullptr and functions that are already registered are ignored. Not owned.
+         */
+        void addTriggeredFunction(Function* function)
+        {
+            if (function == nullptr)
+                return;
+            if (std::find(TriggeredFunctions.begin(), TriggeredFunctions.end(), function) != TriggeredFunctions.end())
+                return;
+            TriggeredFunctions.push_back(function);
+        }
+
+        const std::vector<Function*>& getTriggeredFunctions() const
+        {
+            return TriggeredFunctions;
         }
 
         virtual IVariable* copy() = 0;
@@ -87,15 +114,21 @@ namespace DigitalTwin::Model {
     protected:
         virtual void updateLinkedVariables() = 0;
 
-        /** Reports the new value to the observer. To be called by every function that sets the value. */
+        /**
+         * Reports the new value to the observer and reports a delivery to every function that has this variable as argument.
+         * To be called by every function that sets the value.
+         */
         void notifyChanged()
         {
             if (Observer)
                 Observer->variableChanged(*this);
+            for (const auto function : TriggeredFunctions)
+                function->trigger(*this);
         }
 
         std::vector<IVariable*> LinkedVariables;
         Function* FunctionInvocation;
+        std::vector<Function*> TriggeredFunctions;
 
     private:
         IVariableObserver* Observer = nullptr;

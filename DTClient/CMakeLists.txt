@@ -73,6 +73,10 @@ set(SOURCES src/Widgets/DigitalTwinMainWindow.cpp
         src/Models/MqttConnectionThread.h
         src/Models/MqttTlsSupport.cpp
         src/Models/MqttTlsSupport.h
+        src/Models/VariableHistory.cpp
+        src/Models/VariableHistory.h
+        src/Models/VariableHistoryTableModel.cpp
+        src/Models/VariableHistoryTableModel.h
         ui/DigitalTwinTabWidget.ui
         ui/SettingsDialog.ui
         ui/DigitalTwinMainWindow.ui

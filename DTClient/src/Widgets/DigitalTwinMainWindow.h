@@ -38,6 +38,8 @@ namespace DigitalTwin::Client {
         void setProjectTreeViewModel(QAbstractItemModel* model);
 
         void addTabWidget(QWidget* tabWidget, QString title);
+        /** Shows the tab of the widget and selects it; the tab is added again if it was closed. */
+        void showTabWidget(QWidget* tabWidget, QString title);
     private:
         Ui::DigitalTwinMainWindow *ui;
         QToolBar *toolBar;

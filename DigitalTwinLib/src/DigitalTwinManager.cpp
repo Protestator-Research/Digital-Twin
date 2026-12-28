@@ -4,6 +4,7 @@
 
 #include "DigitalTwinManager.h"
 #include "Model/DigitalTwinModel.h"
+#include "Model/State/UpdateResultFilter.h"
 
 #include <BECommunicationService.h>
 #include <entities/DigitalTwin.h>
@@ -13,6 +14,7 @@
 #include <boost/uuid.hpp>
 #include <MQTT/Topics.h>
 #include <iostream>
+#include <set>
 #include <sysmlv2/rest/entities/Project.h>
 
 #include "MQTT/entities/FunctionRegistrationRequest.hpp"
@@ -53,23 +55,167 @@ namespace DigitalTwin {
     }
 
     Model::DigitalTwinModel* DigitalTwinManager::addDigitalTwinAndCreateModel(std::shared_ptr<SysMLv2::REST::DigitalTwin> digitalTwin) {
-        Model::DigitalTwinModel* returnValue = new Model::DigitalTwinModel(digitalTwin,this);
-        DigitalTwin::Communication::DigitalTwinEntity entity(digitalTwin->getId(), digitalTwin->owningProject()->getId());
-        const std::string announcement = entity.serialize();
+        const auto twinId = digitalTwin->getId();
+        Model::DigitalTwinModel* existingModel = nullptr;
         {
             std::lock_guard lg(DigitalTwinModelMapMutex);
-            DigitalTwinModelMap.insert(std::make_pair(digitalTwin->getId(),returnValue));
-            TwinAnnouncements[digitalTwin->getId()] = announcement;
+            const auto found = DigitalTwinModelMap.find(twinId);
+            if (found != DigitalTwinModelMap.end()) {
+                existingModel = found->second;
+            }
+        }
+        // No new announcement. A server with run.twin.reload_on_connect off (the default) republishes the current state of
+        // a twin it has loaded already, without loading it again (unless its commit changed); with the setting on it loads
+        // the twin again and publishes its initial values on every announcement.
+        if (existingModel != nullptr)
+            return existingModel;
+
+        Model::DigitalTwinModel* returnValue = new Model::DigitalTwinModel(digitalTwin,this);
+        DigitalTwin::Communication::DigitalTwinEntity entity(twinId, digitalTwin->owningProject()->getId());
+        const std::string announcement = entity.serialize();
+        // Everything that can throw happens before the twin is registered or anything is subscribed.
+        std::vector<std::pair<std::string, std::function<void(std::string, std::string)>>> subscriptions;
+        try {
+            subscriptions = collectVariableSubscriptions(twinId, returnValue);
+        } catch (...) {
+            delete returnValue;
+            throw;
+        }
+        size_t knownSubscriptions = 0;
+        {
+            std::lock_guard lg(DigitalTwinModelMapMutex);
+            DigitalTwinModelMap.insert(std::make_pair(twinId,returnValue));
+            TwinAnnouncements[twinId] = announcement;
+            knownSubscriptions = VariableSubscriptions.size();
+            VariableSubscriptions.insert(VariableSubscriptions.end(), subscriptions.begin(), subscriptions.end());
+        }
+        // Subscribe before the announcement: the server publishes the initial values after it handled it.
+        try {
+            for (const auto& subscription : subscriptions)
+                ClientService->subscribe(subscription.first, subscription.second);
+        } catch (...) {
+            // The twin is not open: the next click starts again. The model is not deleted, the subscriptions that
+            // were made before the failure still point to it.
+            std::lock_guard lg(DigitalTwinModelMapMutex);
+            DigitalTwinModelMap.erase(twinId);
+            TwinAnnouncements.erase(twinId);
+            VariableSubscriptions.resize(knownSubscriptions);
+            throw;
         }
         // Dropped if the client is not connected yet; announceOpenTwins sends it again after the connect.
         ClientService->publish(DigitalTwin::Communication::CONNECT_TO_TWIN, announcement);
         return returnValue;
     }
 
+    void DigitalTwinManager::setVariableUpdateHandler(std::function<void(const boost::uuids::uuid&, const Model::UpdateResult&)> handler) {
+        VariableUpdateHandler = std::move(handler);
+    }
+
+    std::vector<std::pair<std::string, std::function<void(std::string, std::string)>>>
+    DigitalTwinManager::collectVariableSubscriptions(const boost::uuids::uuid& twinId, Model::DigitalTwinModel* model) {
+        return makeVariableSubscriptions(twinId, model, model->getElementValueEntities());
+    }
+
+    std::vector<std::pair<std::string, std::function<void(std::string, std::string)>>>
+    DigitalTwinManager::makeVariableSubscriptions(
+        const boost::uuids::uuid& twinId, Model::DigitalTwinModel* model,
+        const std::vector<std::pair<std::string, std::shared_ptr<DigitalTwin::Communication::ValueEntity>>>& elements) {
+        std::vector<std::pair<std::string, std::function<void(std::string, std::string)>>> subscriptions;
+        const std::string prefix = model->digitalTwinName() + "/";
+
+        // Only variables are subscribed to: a <variable>/<functionName> topic carries the function parameters, which
+        // are no variable value. The result of a function is published at <variable>/return.
+        std::set<std::string> variablePaths;
+        for (const auto& element : model->getModelTree())
+            if (element.valueType.has_value())
+                variablePaths.insert(element.path);
+
+        const std::string returnSuffix = std::string("/") + Model::DigitalTwinModel::RETURN_TOPIC;
+        for (const auto& element : elements) {
+            const std::string& relativeTopic = element.first;
+            std::string variablePath = relativeTopic;
+            if (variablePath.size() > returnSuffix.size() &&
+                variablePath.compare(variablePath.size() - returnSuffix.size(), returnSuffix.size(), returnSuffix) == 0)
+                variablePath.resize(variablePath.size() - returnSuffix.size());
+            if (!variablePaths.contains(variablePath))
+                continue;
+            appendSubscription(subscriptions, twinId, model, prefix + relativeTopic, relativeTopic, variablePath);
+            // A function that is registered at the server later moves the value of the variable to
+            // <variable>/return. This model does not know the function, so the topic is subscribed in advance and
+            // its values are written to the variable itself.
+            if (relativeTopic == variablePath)
+                appendSubscription(subscriptions, twinId, model, prefix + variablePath + returnSuffix, variablePath, variablePath);
+        }
+        return subscriptions;
+    }
+
+    void DigitalTwinManager::appendSubscription(
+        std::vector<std::pair<std::string, std::function<void(std::string, std::string)>>>& subscriptions,
+        const boost::uuids::uuid& twinId, Model::DigitalTwinModel* model, const std::string& topic,
+        const std::string& relativeTopic, const std::string& variablePath) {
+        {
+            // Runs on a thread of the MQTT library: the model is changed through the dispatcher (the GUI thread in
+            // the client). The manager and the model outlive the connection, see MainWindowModel.
+            const auto callback = [this, twinId, model, relativeTopic, variablePath](std::string, std::string payload) {
+                runOnOwningThread([this, twinId, model, relativeTopic, variablePath, payload = std::move(payload)]() {
+                    Model::UpdateResult result;
+                    try {
+                        result = model->updateVariable(relativeTopic, payload);
+                        // Variable objects shared by several instances are reported under every path; every path
+                        // gets its own message, so only the addressed one is recorded here.
+                        result = Model::dropAliasChanges(std::move(result), variablePath, [model](const std::string& path) -> const void* {
+                            return model->getVariableWithAddress(path);
+                        });
+                    } catch (const std::exception& e) {
+                        std::cerr << "Ignoring value for " << relativeTopic << ": " << e.what() << std::endl;
+                        return;
+                    }
+                    if (!result.changes.empty() && VariableUpdateHandler)
+                        VariableUpdateHandler(twinId, result);
+                });
+            };
+            subscriptions.emplace_back(topic, callback);
+        }
+    }
+
+    void DigitalTwinManager::subscribeToNewVariables(
+        Model::DigitalTwinModel* model,
+        const std::vector<std::pair<std::string, std::shared_ptr<DigitalTwin::Communication::ValueEntity>>>& delta) {
+        // Called on the thread that owns the model (inside runOnOwningThread): the model tree is read here.
+        std::vector<std::pair<std::string, std::function<void(std::string, std::string)>>> subscriptions;
+        try {
+            subscriptions = makeVariableSubscriptions(model->getId(), model, delta);
+        } catch (const std::exception& e) {
+            std::cerr << "Cannot subscribe to the elements of the registered function: " << e.what() << std::endl;
+            return;
+        }
+        if (subscriptions.empty())
+            return;
+        {
+            // Kept, so that setClientService subscribes them again on a new client.
+            std::lock_guard lg(DigitalTwinModelMapMutex);
+            VariableSubscriptions.insert(VariableSubscriptions.end(), subscriptions.begin(), subscriptions.end());
+        }
+        try {
+            for (const auto& subscription : subscriptions)
+                ClientService->subscribe(subscription.first, subscription.second);
+        } catch (const std::exception& e) {
+            std::cerr << "Cannot subscribe to the elements of the registered function: " << e.what() << std::endl;
+        }
+    }
+
     void DigitalTwinManager::setClientService(DigitalTwin::Communication::IMqttClientService* clientService) {
-        // Only the client replaces its connection; it never subscribed anything through generateMQTTInterface, so
-        // there are no subscriptions to move. The announcements are sent by announceOpenTwins on the new connect.
+        // A new client object knows none of the subscriptions of the variables of the opened twins (a client
+        // re-sends only its own after a reconnect), so they are moved to it. The announcements are sent by
+        // announceOpenTwins on the new connect.
         ClientService = clientService;
+        std::vector<std::pair<std::string, std::function<void(std::string, std::string)>>> subscriptions;
+        {
+            std::lock_guard lg(DigitalTwinModelMapMutex);
+            subscriptions = VariableSubscriptions;
+        }
+        for (const auto& subscription : subscriptions)
+            ClientService->subscribe(subscription.first, subscription.second);
     }
 
     void DigitalTwinManager::announceOpenTwins() {
@@ -96,12 +242,18 @@ namespace DigitalTwin {
     }
 
     void DigitalTwinManager::setCallbackDispatcher(std::function<void(std::function<void()>)> dispatcher) {
+        std::lock_guard lg(CallbackDispatcherMutex);
         CallbackDispatcher = std::move(dispatcher);
     }
 
     void DigitalTwinManager::runOnOwningThread(std::function<void()> work) {
-        if (CallbackDispatcher)
-            CallbackDispatcher(std::move(work));
+        std::function<void(std::function<void()>)> dispatcher;
+        {
+            std::lock_guard lg(CallbackDispatcherMutex);
+            dispatcher = CallbackDispatcher;
+        }
+        if (dispatcher)
+            dispatcher(std::move(work));
         else
             work();
     }
@@ -126,7 +278,13 @@ namespace DigitalTwin {
             if (request->getQualifiedName().empty())
                 return;
             auto shared = std::shared_ptr<DigitalTwin::Communication::FunctionRegistrationRequest>(std::move(request));
-            runOnOwningThread([digitalTwin, shared]() { digitalTwin->registerFunction(shared.get()); });
+            runOnOwningThread([digitalTwin, shared, this]() {
+                // The delta is the set of elements this registration created; the server publishes them. The new
+                // variable topics are subscribed here, like those of collectVariableSubscriptions.
+                const auto delta = digitalTwin->registerFunction(shared.get());
+                if (!delta.empty())
+                    subscribeToNewVariables(digitalTwin, delta);
+            });
         };
         ClientService->subscribe(baseName + "/" + DigitalTwin::Communication::REGISTER_FUNCTION, registerFunctionFunction);
 

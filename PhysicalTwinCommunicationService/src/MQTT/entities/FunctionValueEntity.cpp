@@ -57,6 +57,12 @@ namespace DigitalTwin::Communication {
 		}
 	}
 
+	FunctionValueEntity::FunctionValueEntity(std::vector<NamedEntity> parameters, std::chrono::time_point<std::chrono::system_clock> timepoint)
+		: FunctionValueEntity(std::move(parameters))
+	{
+		Timepoint = timepoint;
+	}
+
 	FunctionValueEntity::FunctionValueEntity(const std::string& jsonString, const std::vector<NamedEntity>& signature)
 	{
 		nlohmann::json json;

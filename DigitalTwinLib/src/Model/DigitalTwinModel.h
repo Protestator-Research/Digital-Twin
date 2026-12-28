@@ -9,7 +9,9 @@
 #include <string>
 #include <map>
 #include <any>
+#include <chrono>
 #include <functional>
+#include <optional>
 #include <boost/uuid/uuid.hpp>
 
 #include "../cpp_digital_twin_lib_global.h"
@@ -121,7 +123,15 @@ namespace DigitalTwin::Model {
 
 		std::vector<std::string> getElementStrings();
 		std::vector<std::pair<std::string, std::shared_ptr<DigitalTwin::Communication::ValueEntity>>> getElementValueEntities();
-		void registerFunction(DigitalTwin::Communication::FunctionRegistrationRequest* registrationRequest);
+		/**
+		 * Registers the function of a registerFunction request in the model.
+		 * @return The delta: the elements that this registration newly created, in the type of
+		 * getElementValueEntities(). The path of an element is relative to the twin name (the MQTT topic is
+		 * <TwinName>/<path>), like the paths of getElementValueEntities(); a function topic carries a function value
+		 * entity. Only additions are reported: elements that existed before (or whose value changed) and removals
+		 * are not part of it. Empty if nothing was created (also for an empty or unknown name).
+		 */
+		std::vector<std::pair<std::string, std::shared_ptr<DigitalTwin::Communication::ValueEntity>>> registerFunction(DigitalTwin::Communication::FunctionRegistrationRequest* registrationRequest);
 
 		void setUpdateModelFunction(std::function<void()> updateModel);
 
@@ -134,7 +144,7 @@ namespace DigitalTwin::Model {
 		 * Creates the payload entity of a function topic. It holds the input parameters of the function.
 		 * @return nullptr if the function is null, throws std::invalid_argument if parameter names are not unique.
 		 */
-		std::shared_ptr<DigitalTwin::Communication::FunctionValueEntity> createFunctionValueEntity(Function* function);
+		std::shared_ptr<DigitalTwin::Communication::FunctionValueEntity> createFunctionValueEntity(Function* function, std::optional<std::chrono::system_clock::time_point> timePoint = std::nullopt);
 
 	private:
 		Component* getComponentWithAddress(std::string address);
@@ -154,6 +164,7 @@ namespace DigitalTwin::Model {
 		ElementType getElementTypeOfMetaDataUsage(std::shared_ptr<SysMLv2::Entities::MetadataUsage> metaDataUsage);
 		DigitalTwin::Model::SupportedTypes getTypeOfSysMLType(std::shared_ptr<KerML::Entities::DataType>& type);
 		DigitalTwin::Model::SupportedTypes getTypeOfSysMLType(std::string value);
+		DigitalTwin::Model::SupportedTypes getTypeOfInternalType(std::string value);
 
 
 		std::shared_ptr<SysMLv2::REST::DigitalTwin> DigitalTwin;

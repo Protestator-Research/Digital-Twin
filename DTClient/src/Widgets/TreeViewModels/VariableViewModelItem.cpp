@@ -3,6 +3,7 @@
 //
 
 #include "VariableViewModelItem.h"
+#include <algorithm>
 namespace DigitalTwin::Client {
 
 	VariableViewModelItem::VariableViewModelItem(DigitalTwin::Model::Component* component,
@@ -127,6 +128,39 @@ namespace DigitalTwin::Client {
 		return Package;
 	}
 
+	std::optional<std::string> VariableViewModelItem::variablePath() const {
+		if (Type != VariableType || Variable == nullptr)
+			return std::nullopt;
+
+		std::vector<std::string> names{ Variable->getName() };
+		for (const VariableViewModelItem* item = Parent; item != nullptr; item = item->Parent) {
+			switch (item->Type) {
+			case DisplayType:
+				// Grouping nodes and the root. The definitions of a package are templates, they have no state.
+				if (item->Text == "Component Definitions")
+					return std::nullopt;
+				break;
+			case ComponentType:
+				names.push_back(item->Component->getName());
+				break;
+			case PackageType:
+				names.push_back(item->Package->getName());
+				break;
+			case VariableType:
+			case FunctionType:
+				return std::nullopt;
+			}
+		}
+
+		std::string path;
+		for (auto name = names.rbegin(); name != names.rend(); ++name) {
+			if (!path.empty())
+				path += "/";
+			path += *name;
+		}
+		return path;
+	}
+
 	void VariableViewModelItem::generateComponentView() {
 		if (Component->getAllVariables().size() > 0) {
 			auto variableElement = new VariableViewModelItem("Variables", this);
@@ -153,6 +187,18 @@ namespace DigitalTwin::Client {
 
 	void VariableViewModelItem::generatePackageView()
 	{
+		// The variables of the package itself, in the order of Component::getAllVariables.
+		std::vector<DigitalTwin::Model::IVariable*> variables;
+		for (const auto* variableMap : { &Package->getAttributeMap(), &Package->getControllableMap(), &Package->getMeasurableMap() })
+			for (const auto& element : *variableMap)
+				variables.push_back(element.second);
+		if (!variables.empty()) {
+			auto variableElement = new VariableViewModelItem("Variables", this);
+			ChildItems.push_back(variableElement);
+			for (auto element : variables)
+				variableElement->appendVariable(element);
+		}
+
 		if (Package->getAllComponents().size() > 0) {
 			auto variableElement = new VariableViewModelItem("Component Definitions", this);
 			ChildItems.push_back(variableElement);

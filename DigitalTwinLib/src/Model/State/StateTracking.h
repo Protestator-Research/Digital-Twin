@@ -3,6 +3,7 @@
 #pragma once
 
 #include <map>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -25,7 +26,10 @@ namespace DigitalTwin::Model {
 
 		const std::vector<ModelTreeEntry>& entries() const;
 
-		/** Records the changes of variables while it lives, in the order of their first notification. */
+		/**
+		 * Records the changes of variables and the triggered functions while it lives, in the order of their first
+		 * notification. The deliveries of the arguments of the functions (the join state) are kept across scopes.
+		 */
 		class CPPDIGITALTWINLIB_EXPORT Scope {
 		public:
 			explicit Scope(StateTracking& tracking);
@@ -44,6 +48,23 @@ namespace DigitalTwin::Model {
 		 */
 		std::vector<VariableChange> collectChanges(const IVariable* addressed, const std::string& addressedPath) const;
 
+		/** A function that was triggered and the tree paths of its return variable. */
+		struct TriggeredFunction {
+			Function* function = nullptr;
+			std::vector<std::string> returnVariablePaths;   // in tree order, never empty; only paths with a function topic
+		};
+
+		/**
+		 * The functions that fired in the recorded scope, in the order of their firing. A function fires when, since
+		 * its last firing, every one of its arguments delivered a new value (join per round; the deliveries may
+		 * come from several scopes). Left out are
+		 * functions that are no longer the invocation of their return variable (replaced by a later registration)
+		 * and functions whose return variable has no function topic. The latter are the paths that
+		 * DigitalTwinModel::getElementValueEntities publishes: Controllables and Measurables that have no Port
+		 * among their ancestors (Attributes and variables of Ports get no function topic).
+		 */
+		std::vector<TriggeredFunction> collectTriggeredFunctions() const;
+
 		/** The current value of every variable of the tree. */
 		std::vector<VariableState> snapshot() const;
 
@@ -52,11 +73,22 @@ namespace DigitalTwin::Model {
 
 		void variableChanged(IVariable& variable) override;
 
+		/**
+		 * Counts the delivery of the argument while a Scope lives (changes outside a Scope, like restore, are no
+		 * delivery). When every distinct argument of the function has delivered, the function is recorded (once
+		 * per scope) and its deliveries are reset. A function with an unresolved (nullptr) argument or without
+		 * arguments never fires.
+		 */
+		void functionTriggered(Function& function, IVariable& argument) override;
+
 	private:
 		std::vector<ModelTreeEntry> Entries;
 		std::map<std::string, IVariable*> VariableOfPath;
 		std::map<const IVariable*, std::vector<std::string>> PathsOfVariable;   // in tree order
+		std::map<const IVariable*, std::vector<std::string>> FunctionPathsOfVariable;   // the subset with a function topic
 		bool Recording = false;
 		std::vector<const IVariable*> Changed;
+		std::vector<Function*> Triggered;
+		std::map<Function*, std::set<const IVariable*>> Delivered;   // join state, NOT cleared by a Scope
 	};
 }

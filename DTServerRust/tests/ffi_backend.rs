@@ -12,7 +12,7 @@ use std::thread;
 use std::time::Duration;
 
 use dt_server::twin::ffi::FfiBackend;
-use dt_server::twin::{BackendError, Credentials, StoreSettings, TwinBackend};
+use dt_server::twin::{BackendError, ConnectMode, Credentials, StoreSettings, TwinBackend};
 use uuid::Uuid;
 
 fn password(username: &str, password: &str) -> Credentials {
@@ -46,6 +46,28 @@ fn calls_without_login_return_errors() {
     assert!(message(err).contains("no model"));
     // releasing an unknown twin is fine
     backend.release_twin(Uuid::new_v4()).expect("idempotent");
+}
+
+/// Without a loaded model `connect_twin` loads in the modes Auto and Reload, so it fails like `load_twin` does;
+/// Republish never loads and says "not loaded". (Republishing the state of a loaded model, the check of the commit
+/// and the retry after HTTP 401 need a loaded model, which needs a Structura server; that is covered by the fake
+/// backend in `tests/twin_integration.rs` and by the opt-in live test.)
+#[test]
+fn connect_twin_without_a_model_loads_or_says_not_loaded() {
+    use dt_server::twin::ConnectOutcome;
+
+    let backend = FfiBackend::new();
+    for mode in [ConnectMode::Auto, ConnectMode::Reload] {
+        let err = backend
+            .connect_twin(Uuid::new_v4(), Uuid::new_v4(), mode)
+            .expect_err("no session");
+        assert!(message(err).contains("not logged in"), "{mode:?}");
+    }
+    let connection = backend
+        .connect_twin(Uuid::new_v4(), Uuid::new_v4(), ConnectMode::Republish)
+        .expect("nothing to do is not an error");
+    assert_eq!(connection.outcome, ConnectOutcome::NotLoaded);
+    assert!(connection.info.elements.is_empty());
 }
 
 #[test]
@@ -197,11 +219,99 @@ fn cpp_get_json_matches_classify() {
     assert_eq!(value_of("string_empty"), Value::Text(String::new()));
 }
 
+/// What the facade makes of the changes of an update: the addressed variable is left out, the payloads are valid value
+/// payloads (or are rejected by `classify` where the value cannot be one) and carry the trigger's time_point, or the
+/// arrival time if the update has none. (A real update needs a loaded model, which needs a Structura server; this runs
+/// the same helper over a hand-built update result.)
+#[test]
+fn derived_value_payloads_match_classify_and_carry_the_time_point() {
+    use dt_server::payload::values::{classify, Rational, Value};
+
+    const ARRIVAL: i64 = 1_795_082_400_000; // 2026-11-19T10:00:00Z
+    const TRIGGER: i64 = 1_795_082_460_000; // one minute later
+
+    for (trigger, expected_ms) in [(TRIGGER, TRIGGER), (0, ARRIVAL)] {
+        let samples = dt_server::twin::ffi::sample_derived_payloads(ARRIVAL, trigger);
+        let paths: Vec<&str> = samples.iter().map(|e| e.path.as_str()).collect();
+        assert_eq!(
+            paths,
+            [
+                "real",
+                "integer",
+                "integer_text",
+                "boolean",
+                "complex",
+                "rational",
+                "rational_negative",
+                "string",
+                "string_invalid_utf8",
+                "string_fraction",
+                "string_fraction_zero"
+            ],
+            "the addressed variable and an integer beyond int are left out: {samples:?}"
+        );
+        let payload_of = |path: &str| {
+            let sample = samples.iter().find(|e| e.path == path).unwrap();
+            classify(sample.initial_json.as_bytes())
+        };
+        for sample in &samples {
+            // a fraction with the denominator 0 is no valid payload: the Rust side skips it
+            if sample.path == "string_fraction_zero" {
+                assert!(payload_of(&sample.path).is_err(), "{}", sample.initial_json);
+                continue;
+            }
+            let payload = payload_of(&sample.path).unwrap_or_else(|e| {
+                panic!(
+                    "{}: {:?} is rejected: {e}",
+                    sample.path, sample.initial_json
+                )
+            });
+            assert_eq!(
+                payload.time_point.timestamp_millis(),
+                expected_ms,
+                "{}: the time_point of the trigger, or else of the arrival",
+                sample.path
+            );
+        }
+        let value = |path: &str| payload_of(path).unwrap().value;
+        assert_eq!(value("real"), Value::Real(1.5));
+        assert_eq!(value("integer"), Value::Integer(-7));
+        assert_eq!(value("integer_text"), Value::Integer(123_456));
+        assert_eq!(value("boolean"), Value::Boolean(true));
+        assert_eq!(
+            value("complex"),
+            Value::Complex {
+                real: 1.0,
+                imaginary: -2.5
+            }
+        );
+        assert_eq!(
+            value("rational"),
+            Value::Rational(Rational::new(1, 3).unwrap())
+        );
+        assert_eq!(
+            value("rational_negative"),
+            Value::Rational(Rational::new(-3, 4).unwrap())
+        );
+        assert_eq!(value("string"), Value::Text("hello".into()));
+        // invalid UTF-8 is replaced, not dropped
+        assert_eq!(
+            value("string_invalid_utf8"),
+            Value::Text("bad\u{fffd}!".into())
+        );
+        // a String that looks like a fraction is taken for a Rational (a known limit of the payload format)
+        assert_eq!(
+            value("string_fraction"),
+            Value::Rational(Rational::new(1, 2).unwrap())
+        );
+    }
+}
+
 #[test]
 fn update_variable_for_an_unknown_twin_is_an_error() {
     let backend = FfiBackend::new();
     let err = backend
-        .update_variable(Uuid::new_v4(), "a/b", "1.5", 1_700_000_000_000)
+        .update_variable(Uuid::new_v4(), "a/b", "1.5", 1_700_000_000_000, true)
         .expect_err("no model loaded");
     assert!(message(err).contains("no model"));
 }
@@ -286,7 +396,7 @@ fn store_lifecycle_without_a_database() {
 
     // an unknown twin is still an error with a store configured
     assert!(backend
-        .update_variable(Uuid::new_v4(), "a/b", "1.5", 0)
+        .update_variable(Uuid::new_v4(), "a/b", "1.5", 0, true)
         .is_err());
 
     // shutdown returns within the timeout (plus slack) and is idempotent

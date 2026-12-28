@@ -7,10 +7,17 @@ add_executable(DigitalTwinClientTests
         TestMarkdown.cpp
         TestClientSettings.cpp
         TestMqttTlsSupport.cpp
+        TestVariableHistory.cpp
+        TestUpdateResultFilter.cpp
         ../src/Models/DigitalTwinClientSettings.cpp
         ../src/Models/MqttTlsSupport.cpp
+        ../src/Models/VariableHistory.cpp
+        ../src/Models/VariableHistoryTableModel.cpp
         ../src/Models/Markdown/MarkdownParser.cpp
         ${COMMONMARK_SOURCES})
+
+# VariableHistory and its table model are QObjects.
+set_target_properties(DigitalTwinClientTests PROPERTIES AUTOMOC ON)
 
 target_include_directories(DigitalTwinClientTests PRIVATE
         ../src/Models/Markdown

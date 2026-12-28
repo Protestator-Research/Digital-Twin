@@ -164,25 +164,46 @@ namespace DigitalTwin::Model {
 
     Component* Component::instantiate(std::string name)
     {
-        auto comp = new Component(name);
-        
-        for (const auto& [comp_name, component] : ComponentMap)
-            comp->appendComponent(component->instantiate(comp_name));
+        CopyList copies;
+        const auto comp = instantiateInto(name, copies);
 
-        // Controllables are copied; a copy needs its own function invocation, bound to the copies.
-        std::map<IVariable*, IVariable*> copies;
+        // Second pass, after every copy of the subtree is known: an argument that is itself copied is replaced
+        // regardless of the order in which the variables were visited.
+        std::map<IVariable*, IVariable*> replacements(copies.begin(), copies.end());
+        for (const auto& [original, copy] : copies)
+            if (const auto invocation = original->getFunctionInvovation())
+                copy->setFunctionInvocation(invocation->rebind(replacements, copy));
+
+        return comp;
+    }
+
+    Component* Component::instantiateInto(std::string name, CopyList& copies)
+    {
+        auto comp = new Component(name);
+
+        for (const auto& [comp_name, component] : ComponentMap)
+            comp->appendComponent(component->instantiateInto(comp_name, copies));
+
         for (auto [_, controllable] : Controllables)
         {
             const auto copy = controllable->copy();
-            copies[controllable] = copy;
+            copies.emplace_back(controllable, copy);
             comp->appendControllable(copy);
         }
-        for (const auto& [original, copy] : copies)
-            if (const auto invocation = original->getFunctionInvovation())
-                copy->setFunctionInvocation(invocation->rebind(copies, copy));
 
+        // A measurable without function stays shared by definition and instances. One with a function invocation
+        // needs its own copy, otherwise its invocation would stay bound to the arguments of the definition.
         for (auto [_, measurable] : Measurables)
-            comp->appendMeasurable(measurable);
+        {
+            if (measurable->getFunctionInvovation() == nullptr)
+            {
+                comp->appendMeasurable(measurable);
+                continue;
+            }
+            const auto copy = measurable->copy();
+            copies.emplace_back(measurable, copy);
+            comp->appendMeasurable(copy);
+        }
 
         for (auto [_, attribute] : Attributes)
             comp->appendAttribute(attribute);

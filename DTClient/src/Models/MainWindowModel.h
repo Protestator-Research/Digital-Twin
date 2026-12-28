@@ -15,6 +15,8 @@ namespace DigitalTwin::Client{
     class DigitalTwinMainWindow;
     class DigitalTwinClientSettings;
     class MQTTConnectionThread;
+    class DigitalTwinTabWidget;
+    class VariableHistory;
     namespace ViewModels {
         class ProjectTreeViewModel;
     }
@@ -73,6 +75,11 @@ namespace DigitalTwin::Client {
         std::map<boost::uuids::uuid,std::vector<std::shared_ptr<SysMLv2::REST::DigitalTwin>>> DigitalTwinMap;
         DigitalTwin::DigitalTwinManager* DigitalTwinManager = nullptr;
         std::vector<std::shared_ptr<SysMLv2::REST::Project>> Projects;
+        // Recorded values per opened twin; owned by this object (Qt parent), created when the twin is opened.
+        std::map<boost::uuids::uuid, VariableHistory*> Histories;
+        // The tab of every opened twin. Tabs are not deleted when they are closed (the model is still in use), a
+        // twin that is opened again shows its tab again.
+        std::map<boost::uuids::uuid, DigitalTwinTabWidget*> TwinTabs;
     };
 }
 
