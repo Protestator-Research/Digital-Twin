@@ -8,7 +8,7 @@
 
 #include "Api/RequestHead.h"
 
-using namespace DIGITAL_TWIN_SERVER;
+using namespace DigitalTwin::Server;
 
 namespace
 {

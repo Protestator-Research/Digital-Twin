@@ -31,7 +31,7 @@
 #include "Broker/Limits.h"
 #include "Broker/Protocol.h"
 
-namespace DIGITAL_TWIN_SERVER
+namespace DigitalTwin::Server
 {
     /** The command line keys, in the order of the C++ `ARGUMENTS` enum of the former server. */
     enum class Argument

@@ -1,6 +1,6 @@
 #include "Api/Docs.h"
 
-namespace DIGITAL_TWIN_SERVER
+namespace DigitalTwin::Server
 {
     std::optional<std::string_view> findEmbeddedApiDoc(std::string_view Path)
     {

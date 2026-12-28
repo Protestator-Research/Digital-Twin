@@ -35,7 +35,7 @@
 
 #include "Api/ApiError.h"
 
-namespace DIGITAL_TWIN_SERVER
+namespace DigitalTwin::Server
 {
     /** Time a single statement may run, enforced by the database. */
     inline constexpr const char *API_STATEMENT_TIMEOUT_MS = "15000";

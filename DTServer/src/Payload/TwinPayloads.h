@@ -15,7 +15,7 @@
 
 #include "Payload/PayloadError.h"
 
-namespace DIGITAL_TWIN_SERVER
+namespace DigitalTwin::Server
 {
     /** Topic of the connect request (`Topics.h` of the physical twin side). */
     inline constexpr std::string_view ConnectToTwinTopic = "connectToTwin";
@@ -59,4 +59,4 @@ namespace DIGITAL_TWIN_SERVER
 
         friend bool operator==(const FunctionRegistrationRequest &A, const FunctionRegistrationRequest &B) = default;
     };
-} // namespace DIGITAL_TWIN_SERVER
+} // namespace DigitalTwin::Server

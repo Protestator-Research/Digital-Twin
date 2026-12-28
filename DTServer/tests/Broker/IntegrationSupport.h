@@ -30,7 +30,7 @@
 
 #include "Broker/Broker.h"
 
-namespace DIGITAL_TWIN_SERVER::Testing
+namespace DigitalTwin::Server::Testing
 {
     using Buf = std::vector<std::uint8_t>;
     using namespace std::chrono_literals;

@@ -54,7 +54,7 @@
 #include "Broker/Tls.h"
 #include "Hub/Hub.h"
 
-namespace DIGITAL_TWIN_SERVER
+namespace DigitalTwin::Server
 {
     /** Everything besides the port that configures a broker. Plain data, every value has a default. */
     struct BrokerOptions

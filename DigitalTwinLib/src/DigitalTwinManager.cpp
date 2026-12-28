@@ -22,7 +22,7 @@
 
 namespace DigitalTwin {
 
-    DigitalTwinManager::DigitalTwinManager(BACKEND_COMMUNICATION::CommunicationService *communicationService, DigitalTwin::Communication::IMqttClientService* clientService, bool isClient) {
+    DigitalTwinManager::DigitalTwinManager(DigitalTwin::Backend::Communication::CommunicationService *communicationService, DigitalTwin::Communication::IMqttClientService* clientService, bool isClient) {
         BackendCommunicationService = communicationService;
         ClientService = clientService;
         IsClient = isClient;

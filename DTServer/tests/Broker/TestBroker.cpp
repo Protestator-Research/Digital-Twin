@@ -23,7 +23,7 @@
 #include "Broker/BrokerTestSupport.h"
 #include "Broker/IntegrationSupport.h"
 
-namespace DIGITAL_TWIN_SERVER::Testing
+namespace DigitalTwin::Server::Testing
 {
     TEST(Broker, StartsOnAnEphemeralPortAndListensDualStack)
     {

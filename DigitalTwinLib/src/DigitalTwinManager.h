@@ -19,7 +19,7 @@
 #include <Services/IMqttClientService.h>
 #include "Model/State/StateTypes.h"
 
-namespace BACKEND_COMMUNICATION {
+namespace DigitalTwin::Backend::Communication {
     class CommunicationService;
 }
 
@@ -47,7 +47,7 @@ namespace DigitalTwin {
     class CPPDIGITALTWINLIB_EXPORT DigitalTwinManager {
     public:
         DigitalTwinManager() = delete;
-        explicit DigitalTwinManager(BACKEND_COMMUNICATION::CommunicationService* communicationService, DigitalTwin::Communication::IMqttClientService* clientService,  bool isClient = true);
+        explicit DigitalTwinManager(DigitalTwin::Backend::Communication::CommunicationService* communicationService, DigitalTwin::Communication::IMqttClientService* clientService,  bool isClient = true);
         virtual ~DigitalTwinManager();
 
         void downloadDigitalTwin(boost::uuids::uuid projectId, boost::uuids::uuid digitalTwinId);
@@ -114,7 +114,7 @@ namespace DigitalTwin {
 
         void generateMQTTInterface(Model::DigitalTwinModel* digitalTwin);
         void generateMQTTInterface(const std::string& baseName, const std::pair<std::string, std::shared_ptr<DigitalTwin::Communication::ValueEntity>>& element);
-        BACKEND_COMMUNICATION::CommunicationService* BackendCommunicationService;
+        DigitalTwin::Backend::Communication::CommunicationService* BackendCommunicationService;
         DigitalTwin::Communication::IMqttClientService* ClientService;
 
         // Protects DigitalTwinModelMap, downloads for different twins may run in parallel.

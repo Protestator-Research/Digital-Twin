@@ -64,7 +64,7 @@
 #include "Broker/Protocol.h"
 #include "Hub/Message.h"
 
-namespace DIGITAL_TWIN_SERVER
+namespace DigitalTwin::Server
 {
     /** Topics compare by content (the shared pointers may differ); a null topic equals an empty one. */
     inline bool sameTopic(const SharedTopic &A, const SharedTopic &B)

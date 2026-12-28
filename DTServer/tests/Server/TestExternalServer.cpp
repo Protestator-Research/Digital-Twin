@@ -11,8 +11,8 @@
 #include <string>
 #include <vector>
 
-using namespace DIGITAL_TWIN_SERVER;
-using namespace DIGITAL_TWIN_SERVER::ServerTest;
+using namespace DigitalTwin::Server;
+using namespace DigitalTwin::Server::ServerTest;
 
 namespace
 {

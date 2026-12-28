@@ -37,7 +37,7 @@
 #include "Broker/PgSessionStore.h"
 #include "Broker/PgSessionWriter.h"
 
-using namespace DIGITAL_TWIN_SERVER;
+using namespace DigitalTwin::Server;
 using namespace std::chrono_literals;
 
 namespace

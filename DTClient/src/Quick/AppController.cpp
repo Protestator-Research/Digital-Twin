@@ -89,7 +89,7 @@ namespace DigitalTwin::Client {
     AppController::Failure AppController::describe(const std::exception& exception) {
         Failure failure;
         failure.Failed = true;
-        failure.Message = QString::fromStdString(BACKEND_COMMUNICATION::CommunicationService::describeBackendError(exception));
+        failure.Message = QString::fromStdString(DigitalTwin::Backend::Communication::CommunicationService::describeBackendError(exception));
         if (const auto* http = dynamic_cast<const SysMLv2::API::EXCEPTIONS::HTTPException*>(&exception)) {
             const long code = http->httpErrorCode();
             if (code == 401 || code == 403)
@@ -245,7 +245,7 @@ namespace DigitalTwin::Client {
         }
         try {
             if (Backend == nullptr) {
-                Backend = new BACKEND_COMMUNICATION::CommunicationService(settings->getRESTServerAsString(),
+                Backend = new DigitalTwin::Backend::Communication::CommunicationService(settings->getRESTServerAsString(),
                                                                           std::stoi(settings->getRESTPortAsString()),
                                                                           settings->getRESTFolderAsString());
                 BuiltRestAddress = address;
@@ -309,7 +309,7 @@ namespace DigitalTwin::Client {
     void AppController::startRefresh(bool login) {
         const quint64 generation = ++Generation;
         setProjectsState(QStringLiteral("loading"));
-        BACKEND_COMMUNICATION::CommunicationService* backend = Backend;
+        DigitalTwin::Backend::Communication::CommunicationService* backend = Backend;
         DigitalTwinClientSettings* settings = Settings->clientSettings();
         const std::string user = settings->getRESTUserAsString();
         const std::string password = settings->getRESTPasswordAsString();

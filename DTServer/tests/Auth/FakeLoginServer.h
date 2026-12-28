@@ -17,7 +17,7 @@
 
 #include <boost/asio.hpp>
 
-namespace DIGITAL_TWIN_SERVER::TestSupport
+namespace DigitalTwin::Server::TestSupport
 {
     struct FakeReply
     {

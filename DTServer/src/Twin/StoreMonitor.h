@@ -17,7 +17,7 @@
 
 #include "Twin/TwinBackend.h"
 
-namespace DIGITAL_TWIN_SERVER
+namespace DigitalTwin::Server
 {
     /** How long the store has to connect before a missing connection is worth a warning. */
     inline constexpr std::chrono::milliseconds StoreConnectGrace{30000};

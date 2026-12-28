@@ -52,7 +52,7 @@
 #include "Twin/StoreMonitor.h"
 #include "Twin/TwinBackend.h"
 
-namespace DIGITAL_TWIN_SERVER
+namespace DigitalTwin::Server
 {
     /** Number of parallel downloads (the C++ `DownloadPool` has 4 threads). */
     inline constexpr std::size_t DefaultTwinPoolSize = 4;

@@ -15,7 +15,7 @@
 
 #include "Logging/Log.h"
 
-namespace DIGITAL_TWIN_SERVER
+namespace DigitalTwin::Server
 {
     std::optional<std::map<std::string, std::string>> parseConnectionString(const std::string &Url)
     {

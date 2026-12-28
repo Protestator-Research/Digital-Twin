@@ -79,10 +79,10 @@ namespace {
             const std::string url = env("DT_TEST_SERVER_URL");
             if (url.empty())
                 GTEST_SKIP() << "DT_TEST_SERVER_URL is not set, the live test is skipped.";
-            Service = std::make_unique<BACKEND_COMMUNICATION::CommunicationService>(url, "");
+            Service = std::make_unique<DigitalTwin::Backend::Communication::CommunicationService>(url, "");
             ASSERT_TRUE(Service->setUserForLoginInBackend(env("DT_TEST_USER", "admin"), env("DT_TEST_PASSWORD")));
         }
-        std::unique_ptr<BACKEND_COMMUNICATION::CommunicationService> Service;
+        std::unique_ptr<DigitalTwin::Backend::Communication::CommunicationService> Service;
     };
 }
 

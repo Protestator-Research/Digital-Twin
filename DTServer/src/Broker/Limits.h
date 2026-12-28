@@ -6,7 +6,7 @@
 #include <cstddef>
 #include <cstdint>
 
-namespace DIGITAL_TWIN_SERVER
+namespace DigitalTwin::Server
 {
     struct BrokerLimits
     {

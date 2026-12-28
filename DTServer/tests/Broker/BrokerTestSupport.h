@@ -34,7 +34,7 @@
 #include "Broker/SessionStore.h"
 #include "Hub/Message.h"
 
-namespace DIGITAL_TWIN_SERVER::Testing
+namespace DigitalTwin::Server::Testing
 {
     inline constexpr QoS Q0 = QoS::AtMostOnce;
     inline constexpr QoS Q1 = QoS::AtLeastOnce;

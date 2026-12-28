@@ -8,7 +8,7 @@
 #include "Broker/PgSessionEmbeddedSchema.h"
 #include "Logging/Log.h"
 
-namespace DIGITAL_TWIN_SERVER
+namespace DigitalTwin::Server
 {
     std::string_view PgSql::schema()
     {

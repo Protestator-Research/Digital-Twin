@@ -12,8 +12,8 @@
 
 #include "Api/ApiTestSupport.h"
 
-using namespace DIGITAL_TWIN_SERVER;
-using DIGITAL_TWIN_SERVER::ApiTest::basic;
+using namespace DigitalTwin::Server;
+using DigitalTwin::Server::ApiTest::basic;
 
 namespace
 {

@@ -33,7 +33,7 @@
 #include "Auth/Authenticator.h"
 #include "Auth/LoginThrottle.h"
 
-namespace DIGITAL_TWIN_SERVER::ApiTest
+namespace DigitalTwin::Server::ApiTest
 {
     namespace asio = boost::asio;
     namespace beast = boost::beast;

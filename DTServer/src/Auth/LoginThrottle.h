@@ -20,7 +20,7 @@
 
 #include "Auth/ThrottleConfig.h"
 
-namespace DIGITAL_TWIN_SERVER
+namespace DigitalTwin::Server
 {
     /** Largest number of tracked user names / IP addresses each; the entry with the oldest window goes first. */
     inline constexpr std::size_t THROTTLE_MAX_TRACKED = 10'000;

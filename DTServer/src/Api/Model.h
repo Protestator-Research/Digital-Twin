@@ -15,7 +15,7 @@
 #include "Api/ApiError.h"
 #include "Api/ApiTime.h"
 
-namespace DIGITAL_TWIN_SERVER
+namespace DigitalTwin::Server
 {
     /**
      * The JSON type of the responses. It keeps the order of insertion, so the fields appear in the order in which the

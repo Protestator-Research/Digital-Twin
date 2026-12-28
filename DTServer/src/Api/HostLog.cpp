@@ -2,7 +2,7 @@
 
 #include <algorithm>
 
-namespace DIGITAL_TWIN_SERVER
+namespace DigitalTwin::Server
 {
     namespace
     {

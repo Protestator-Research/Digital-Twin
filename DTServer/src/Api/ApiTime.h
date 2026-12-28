@@ -9,7 +9,7 @@
 #include <string>
 #include <string_view>
 
-namespace DIGITAL_TWIN_SERVER
+namespace DigitalTwin::Server
 {
     /** A point in time in UTC: seconds since 1970-01-01T00:00:00Z plus nanoseconds. */
     struct Instant

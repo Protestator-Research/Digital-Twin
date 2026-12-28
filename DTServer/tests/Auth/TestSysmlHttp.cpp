@@ -23,8 +23,8 @@
 #include "Auth/FakeLoginServer.h"
 #include "Logging/Log.h"
 
-using namespace DIGITAL_TWIN_SERVER;
-using namespace DIGITAL_TWIN_SERVER::TestSupport;
+using namespace DigitalTwin::Server;
+using namespace DigitalTwin::Server::TestSupport;
 using namespace std::chrono_literals;
 
 namespace

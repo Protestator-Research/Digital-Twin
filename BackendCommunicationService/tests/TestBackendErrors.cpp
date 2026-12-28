@@ -12,7 +12,7 @@
 #include "BECommunicationService.h"
 #include "entities/TwinRequest.h"
 
-using BACKEND_COMMUNICATION::CommunicationService;
+using DigitalTwin::Backend::Communication::CommunicationService;
 using SysMLv2::API::EXCEPTIONS::HTTPException;
 
 TEST(TwinRequest, WithoutCommitSerializationThrows) {

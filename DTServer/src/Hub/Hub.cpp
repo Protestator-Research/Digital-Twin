@@ -4,7 +4,7 @@
 
 #include <boost/asio/use_awaitable.hpp>
 
-namespace DIGITAL_TWIN_SERVER
+namespace DigitalTwin::Server
 {
     const char *hubErrorMessage(HubError Error)
     {

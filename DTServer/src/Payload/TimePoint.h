@@ -10,7 +10,7 @@
 
 #include "Payload/PayloadError.h"
 
-namespace DIGITAL_TWIN_SERVER
+namespace DigitalTwin::Server
 {
     /** Milliseconds since the Unix epoch (UTC). */
     using TimePoint = std::chrono::sys_time<std::chrono::milliseconds>;
@@ -39,4 +39,4 @@ namespace DIGITAL_TWIN_SERVER
      * to milliseconds and digits after the third are ignored. The suffix `Z` is required, the date and time must exist.
      */
     [[nodiscard]] PayloadResult<TimePoint> parseTimePoint(std::string_view Text);
-} // namespace DIGITAL_TWIN_SERVER
+} // namespace DigitalTwin::Server

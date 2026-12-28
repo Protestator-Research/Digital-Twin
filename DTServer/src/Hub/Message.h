@@ -14,7 +14,7 @@
 #include <string_view>
 #include <vector>
 
-namespace DIGITAL_TWIN_SERVER
+namespace DigitalTwin::Server
 {
     /** Where a message entered the broker. */
     enum class Origin

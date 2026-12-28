@@ -11,7 +11,7 @@
 #include "Logging/Log.h"
 #include "Twin/TwinThreads.h"
 
-namespace DIGITAL_TWIN_SERVER
+namespace DigitalTwin::Server
 {
     std::optional<ConnectionEvent> ConnectionWatch::observe(bool Connected, std::chrono::milliseconds SinceStart)
     {

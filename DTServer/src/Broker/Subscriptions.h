@@ -16,7 +16,7 @@
 
 #include "Broker/Protocol.h"
 
-namespace DIGITAL_TWIN_SERVER
+namespace DigitalTwin::Server
 {
     /** Result of SubscriptionStore::addSubscription. */
     enum class AddResult

@@ -97,7 +97,7 @@
 #include "Auth/Authenticator.h"
 #include "Auth/LoginThrottle.h"
 
-namespace DIGITAL_TWIN_SERVER
+namespace DigitalTwin::Server
 {
     struct ApiServiceOptions
     {
@@ -106,7 +106,7 @@ namespace DIGITAL_TWIN_SERVER
         /** `postgres://user:password@host:port/database`. Never logged. */
         std::string DatabaseUrl;
         /** The authenticator of the MQTT broker. Null: the API is open (bind it to localhost or put it behind a proxy). */
-        std::shared_ptr<DIGITAL_TWIN_SERVER::Authenticator> Authenticator;
+        std::shared_ptr<DigitalTwin::Server::Authenticator> Authenticator;
         /** The throttle of the MQTT broker (one instance for both protocols). Null with an Authenticator: a private one. */
         std::shared_ptr<LoginThrottle> Throttle;
         /** Client address from the last `X-Forwarded-For` entry (see BasicAuth). */

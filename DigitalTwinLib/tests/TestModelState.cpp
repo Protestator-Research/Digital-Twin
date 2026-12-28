@@ -1252,7 +1252,7 @@ namespace {
 	struct JoinModel {
 		bool LoopbackWithoutProxy = bypassProxyForLoopback();   // first member: before the first request
 		StubModelServer Server{JOIN_MODEL_CODE};
-		BACKEND_COMMUNICATION::CommunicationService Service{Server.url(), ""};
+		DigitalTwin::Backend::Communication::CommunicationService Service{Server.url(), ""};
 		DigitalTwin::DigitalTwinManager Manager{&Service, nullptr, false};
 		std::shared_ptr<SysMLv2::REST::Project> Project = std::make_shared<SysMLv2::REST::Project>("Plant", "", "main");
 		std::shared_ptr<SysMLv2::REST::Commit> Commit = std::make_shared<SysMLv2::REST::Commit>("test", Project);

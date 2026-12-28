@@ -23,7 +23,7 @@
 #include <utility>
 #include <vector>
 
-using namespace DIGITAL_TWIN_SERVER;
+using namespace DigitalTwin::Server;
 using namespace boost::asio::experimental::awaitable_operators;
 namespace asio = boost::asio;
 

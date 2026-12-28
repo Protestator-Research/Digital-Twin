@@ -21,7 +21,7 @@
 #include <string>
 #include <string_view>
 
-namespace DIGITAL_TWIN_SERVER
+namespace DigitalTwin::Server
 {
     enum class HostLogLevel
     {

@@ -43,7 +43,7 @@ namespace KerML {
     }
 }
 
-namespace BACKEND_COMMUNICATION {
+namespace DigitalTwin::Backend::Communication {
     /**
      * Abstracts the communication to an interface for the programmer. Allows the communication with the backend.
      * Hereby a connection to the server is opened. With this connection the REST protocol is generated and sent.

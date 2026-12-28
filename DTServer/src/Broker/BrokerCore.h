@@ -49,7 +49,7 @@
 #include "Hub/Hub.h"
 #include "Hub/Message.h"
 
-namespace DIGITAL_TWIN_SERVER
+namespace DigitalTwin::Server
 {
     struct BrokerCoreOptions
     {

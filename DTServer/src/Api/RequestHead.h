@@ -37,7 +37,7 @@
 #include <utility>
 #include <vector>
 
-namespace DIGITAL_TWIN_SERVER
+namespace DigitalTwin::Server
 {
     /** Largest request head: request line and header block including the final CRLFCRLF. */
     inline constexpr std::size_t REQUEST_HEAD_LIMIT = 16 * 1024;

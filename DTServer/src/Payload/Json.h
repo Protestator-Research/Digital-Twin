@@ -9,7 +9,7 @@
 
 #include "Payload/PayloadError.h"
 
-namespace DIGITAL_TWIN_SERVER::PayloadJson
+namespace DigitalTwin::Server::PayloadJson
 {
     using Json = nlohmann::json;
 
@@ -31,4 +31,4 @@ namespace DIGITAL_TWIN_SERVER::PayloadJson
     {
         return J.dump(-1, ' ', false, Json::error_handler_t::replace);
     }
-} // namespace DIGITAL_TWIN_SERVER::PayloadJson
+} // namespace DigitalTwin::Server::PayloadJson

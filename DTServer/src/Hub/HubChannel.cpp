@@ -10,7 +10,7 @@
 #include <optional>
 #include <utility>
 
-namespace DIGITAL_TWIN_SERVER
+namespace DigitalTwin::Server
 {
     HubChannel::HubChannel(std::size_t Capacity) : Capacity(Capacity) {}
 

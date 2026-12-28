@@ -8,7 +8,7 @@
 
 #include "Broker/Topic.h"
 
-using namespace DIGITAL_TWIN_SERVER;
+using namespace DigitalTwin::Server;
 
 TEST(Topic, MatchingTable)
 {

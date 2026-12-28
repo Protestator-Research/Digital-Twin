@@ -32,8 +32,8 @@
 #include <windows.h>
 #endif
 
-using namespace DIGITAL_TWIN_SERVER;
-using namespace DIGITAL_TWIN_SERVER::ApiTest;
+using namespace DigitalTwin::Server;
+using namespace DigitalTwin::Server::ApiTest;
 using namespace std::chrono_literals;
 
 namespace

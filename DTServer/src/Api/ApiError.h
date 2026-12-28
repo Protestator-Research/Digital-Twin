@@ -9,7 +9,7 @@
 #include <string_view>
 #include <utility>
 
-namespace DIGITAL_TWIN_SERVER
+namespace DigitalTwin::Server
 {
     class ApiError : public std::exception
     {

@@ -8,7 +8,7 @@
 #include <thread>
 #include <vector>
 
-using namespace DIGITAL_TWIN_SERVER;
+using namespace DigitalTwin::Server;
 
 TEST(LogLevelTest, ParsesNamesCaseInsensitively)
 {

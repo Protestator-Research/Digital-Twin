@@ -32,7 +32,7 @@
 #include "Auth/Authenticator.h"
 #include "Auth/SysmlAuthOptions.h"
 
-namespace DIGITAL_TWIN_SERVER
+namespace DigitalTwin::Server
 {
     /** Largest login response that is read; a real one is a few hundred bytes. */
     inline constexpr std::size_t SYSML_MAX_RESPONSE_BYTES = 64 * 1024;

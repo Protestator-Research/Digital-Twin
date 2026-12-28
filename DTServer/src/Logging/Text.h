@@ -5,7 +5,7 @@
 #include <cstddef>
 #include <string_view>
 
-namespace DIGITAL_TWIN_SERVER::Text
+namespace DigitalTwin::Server::Text
 {
     /** Length in bytes of the Unicode White_Space code point at the start of S (like Rust's str::trim), 0 if none. */
     inline std::size_t whiteSpaceAt(std::string_view S)
@@ -55,4 +55,4 @@ namespace DIGITAL_TWIN_SERVER::Text
     {
         return trim(S).empty();
     }
-} // namespace DIGITAL_TWIN_SERVER::Text
+} // namespace DigitalTwin::Server::Text

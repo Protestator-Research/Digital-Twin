@@ -25,8 +25,8 @@
 
 #include "Broker/BrokerTestSupport.h"
 
-using namespace DIGITAL_TWIN_SERVER;
-using namespace DIGITAL_TWIN_SERVER::Testing;
+using namespace DigitalTwin::Server;
+using namespace DigitalTwin::Server::Testing;
 namespace asio = boost::asio;
 
 namespace

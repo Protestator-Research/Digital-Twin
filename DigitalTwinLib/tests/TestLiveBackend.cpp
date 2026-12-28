@@ -23,7 +23,7 @@
 #include "entities/TwinRequest.h"
 #include "Model/ModelBlocks.h"
 
-using BACKEND_COMMUNICATION::CommunicationService;
+using DigitalTwin::Backend::Communication::CommunicationService;
 using KerML::Entities::Element;
 using KerML::Entities::TextualRepresentation;
 

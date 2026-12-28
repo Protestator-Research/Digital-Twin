@@ -2,7 +2,7 @@
 
 #include <gtest/gtest.h>
 
-using DIGITAL_TWIN_SERVER::redactUrl;
+using DigitalTwin::Server::redactUrl;
 
 TEST(RedactUrlTest, RemovesUserInfo)
 {

@@ -24,7 +24,7 @@
 #include <string>
 #include <string_view>
 
-namespace DIGITAL_TWIN_SERVER
+namespace DigitalTwin::Server
 {
     /** Default `run.mqtt.auth_cache_s`: seconds a successful login is remembered. */
     inline constexpr std::uint64_t DEFAULT_AUTH_CACHE_TTL_S = 300;

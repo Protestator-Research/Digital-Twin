@@ -13,7 +13,7 @@
 
 #include <gtest/gtest.h>
 
-using namespace DIGITAL_TWIN_SERVER;
+using namespace DigitalTwin::Server;
 using nlohmann::json;
 
 namespace

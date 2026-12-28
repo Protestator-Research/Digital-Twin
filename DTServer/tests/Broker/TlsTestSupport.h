@@ -26,7 +26,7 @@
 #include <unistd.h>
 #endif
 
-namespace DIGITAL_TWIN_SERVER::Testing
+namespace DigitalTwin::Server::Testing
 {
     /** A self-signed certificate and its private key (PKCS#8 PEM), made for the test. */
     struct GeneratedCert

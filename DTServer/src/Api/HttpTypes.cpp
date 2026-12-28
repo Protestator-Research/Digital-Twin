@@ -1,6 +1,6 @@
 #include "Api/HttpTypes.h"
 
-namespace DIGITAL_TWIN_SERVER
+namespace DigitalTwin::Server
 {
     bool equalsIgnoreCase(std::string_view A, std::string_view B)
     {

@@ -21,8 +21,8 @@
 #include <utility>
 #include <vector>
 
-using namespace DIGITAL_TWIN_SERVER;
-using namespace DIGITAL_TWIN_SERVER::ServerTest;
+using namespace DigitalTwin::Server;
+using namespace DigitalTwin::Server::ServerTest;
 using TT::FakeTwinBackend;
 using TT::Published;
 using Testing::PahoClient;

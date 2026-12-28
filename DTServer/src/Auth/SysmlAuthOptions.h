@@ -13,7 +13,7 @@
 
 #include "Auth/Authenticator.h"
 
-namespace DIGITAL_TWIN_SERVER
+namespace DigitalTwin::Server
 {
     /** SHA-256 of `Salt` followed by `Password`; nullopt if the hash cannot be computed. */
     using LoginHashFn = std::function<std::optional<std::array<std::uint8_t, 32>>(std::span<const std::uint8_t> Salt,

@@ -3,7 +3,7 @@
 #include <cstddef>
 #include <utility>
 
-namespace DIGITAL_TWIN_SERVER
+namespace DigitalTwin::Server
 {
     namespace
     {

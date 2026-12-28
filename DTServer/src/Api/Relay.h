@@ -81,7 +81,7 @@
 
 #include <boost/asio/ip/tcp.hpp>
 
-namespace DIGITAL_TWIN_SERVER
+namespace DigitalTwin::Server
 {
     struct RelayOptions
     {
